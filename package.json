@@ -1,0 +1,33 @@
+{
+  "name": "notify",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "^2.1.8",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^4.13.18",
+    "jose": "^6.2.17",
+    "postgres": "^4.1.1",
+    "varlock": "^1.25.0",
+    "web-push": "^4.0.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "http_ece": "^1.2.1",
+    "prettier": "^3.10.1",
+    "typescript": "^7.0.2"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test test/*.test.ts",
+    "dev": "node scripts/devServer.ts",
+    "codegen": "varlock codegen",
+    "typecheck": "tsc",
+    "format": "prettier --write ."
+  },
+  "packageManager": "pnpm@11.15.1",
+  "engines": {
+    "node": ">=24"
+  }
+}

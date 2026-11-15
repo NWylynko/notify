@@ -1,0 +1,52 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { verifyApiKey } from "../apiKeys/apiKeys.ts";
+import { pushToAllDevices } from "../devices/devices.ts";
+
+const pushMessageShape = {
+  title: z.string().min(1).describe("Short headline shown in bold"),
+  body: z.string().optional().describe("Detail text under the title"),
+  url: z.url().optional().describe("Opened when the notification is tapped"),
+};
+const pushMessageSchema = z.object(pushMessageShape);
+
+function buildNotifyMcpServer(caller: string) {
+  const server = new McpServer({ name: "notify", version: "1.0.0" });
+  server.registerTool(
+    "send_notification",
+    {
+      description: "Send a push notification to Nick's phone (and every other registered device).",
+      inputSchema: pushMessageShape,
+    },
+    async (message) => {
+      const { sent, failed } = await pushToAllDevices(message);
+      console.log("mcp send_notification", JSON.stringify({ caller, sent, failed }));
+      return {
+        isError: sent === 0,
+        content: [{ type: "text", text: `Sent to ${sent} device(s)${failed ? `, ${failed} failed` : ""}.` }],
+      };
+    },
+  );
+  return server;
+}
+
+export const notifyRoutes = new Hono()
+  .post("/api/notify", async (c) => {
+    const caller = await verifyApiKey(c.req.header("authorization"));
+    if (!caller) return c.json({ error: "invalid API key" }, 401);
+    const parsed = pushMessageSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: z.prettifyError(parsed.error) }, 400);
+    const result = await pushToAllDevices(parsed.data);
+    console.log("api notify", JSON.stringify({ caller, ...result }));
+    return c.json(result);
+  })
+  // Stateless MCP over Streamable HTTP: a fresh server + transport per request.
+  .all("/mcp", async (c) => {
+    const caller = await verifyApiKey(c.req.header("authorization"));
+    if (!caller) return c.json({ error: "invalid API key" }, 401);
+    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
+    await buildNotifyMcpServer(caller).connect(transport);
+    return transport.handleRequest(c.req.raw);
+  });

@@ -1,0 +1,79 @@
+# AGENTS.md
+
+Keep this file up to date.
+
+Self-hosted Web Push for Nick's devices. Replaced Push by Techulus (2026-11-15).
+
+## Shape
+
+```
+src/server.ts                       entry: Hono app, route wiring, schema bootstrap
+src/database.ts                     postgres client + idempotent schema (advisory-locked)
+src/apiKeys/apiKeys.ts              create/verify/revoke API keys (sha256-hashed) + admin routes
+src/devices/devices.ts              push subscriptions + pushToAllDevices (web-push, VAPID)
+src/access/requireCloudflareAccess.ts   verifies Cf-Access-Jwt-Assertion on /admin/*
+src/notify/notifyRoutes.ts          POST /api/notify and /mcp (stateless Streamable HTTP)
+public/                             the installable web app: index.html, app.js, sw.js, manifest
+test/notify.e2e.test.ts             the test suite — boots the real server
+scripts/devServer.ts                local dev with a fake Access team domain
+k8s/notify.yaml                     cluster manifests
+```
+
+No build step: Node 24 strips the TypeScript types at runtime. Only erasable
+syntax is allowed (`erasableSyntaxOnly` in tsconfig) — no enums, no parameter
+properties. `pnpm typecheck` is the only type check.
+
+## Auth model
+
+| Path | Guarded by |
+|------|-----------|
+| `/`, static files | Cloudflare Access at the edge |
+| `/admin/*` | Access at the edge AND `requireCloudflareAccess` verifying the JWT (team JWKS + AUD) |
+| `/api/notify`, `/mcp` | Access **Bypass** policy at the edge; our API keys in the app |
+| `/healthz` | nothing (cluster probes) |
+
+The Access app needs a Bypass policy for `/api/*` and `/mcp`, otherwise machine
+callers get Access's login redirect instead of our 401.
+
+## iOS Web Push gotchas
+
+- Push only exists in a Home Screen web app opened standalone. In a Safari tab
+  `PushManager` is undefined; the page says so.
+- `Notification.requestPermission()` must be the first await in the tap handler.
+- Every push must show a notification (`userVisibleOnly`); `sw.js` never returns early.
+- The manifest link is `crossorigin="use-credentials"` because it is behind Access.
+- `VAPID_SUBJECT` must not be localhost — Apple rejects it with 403 BadJwtToken.
+- A 404/410 from the push service deletes the device row; any other failure is logged.
+
+## Testing
+
+`pnpm test` needs Docker (it starts a throwaway `postgres:18-alpine`). The fake
+push service is HTTPS with a self-signed cert passed via `NODE_EXTRA_CA_CERTS`
+(web-push only speaks https), and decrypts payloads with `http_ece` — so the
+encryption path is real. A Playwright-driven Chrome cannot create push
+subscriptions ("Registration failed - permission denied"), so real-device
+subscribe can only be verified on a phone.
+
+## Config and secrets
+
+`.env.schema` is the schema (varlock; `pnpm codegen` regenerates `env.d.ts`,
+which is committed because auto-generation is off — the container's filesystem
+is read-only). Values live in Infisical (`prod` env) and reach the cluster via
+`scripts/syncSecretsToCluster.sh` → Secret `notify-secrets`.
+
+Rotating the VAPID keys invalidates every device; they must re-subscribe.
+
+## Database
+
+Neon project from `~/AGENTS.md` (`ep-young-hill-ayw8zx9x`), dedicated database
+`notify` (created 2026-11-15). Tests and dev use Docker Postgres, never Neon.
+
+## Deploy
+
+Push to `main` → GitHub Actions runs tests, publishes `ghcr.io/nwylynko/notify:latest`
+and `:sha-<commit>`. Roll it out with
+`kubectl -n notify rollout restart deployment/notify` (pull policy Always).
+
+Cluster: homelab K3s, namespace `notify`, 2 app replicas + 2 cloudflared
+replicas (remotely-managed tunnel, token in Secret `notify-tunnel`). The tunnel's
+public hostname `notify.wylynko.dev` → `http://notify.notify.svc.cluster.local:3000`.

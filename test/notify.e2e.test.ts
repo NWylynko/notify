@@ -1,0 +1,301 @@
+/**
+ * End-to-end: boots the real server (node src/server.ts) against a real
+ * Postgres, with two stand-ins for the outside world:
+ *
+ * - a fake Cloudflare Access team domain serving a JWKS, so admin requests carry
+ *   a genuinely signed Cf-Access-Jwt-Assertion (same verification path as prod)
+ * - a fake Web Push service that receives what the server sends and decrypts it
+ *   with the subscription's private key, exactly as Apple/Google would
+ */
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import https from "node:https";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import { SignJWT, exportJWK, generateKeyPair } from "jose";
+import { generateVAPIDKeys } from "web-push";
+// @ts-expect-error http_ece ships no types
+import ece from "http_ece";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { startTestDatabase } from "./testDatabase.ts";
+
+const ACCESS_AUD = "test-access-aud";
+
+type ReceivedPush = { path: string; headers: http.IncomingHttpHeaders; payload: any };
+
+let baseUrl: string;
+let server: ChildProcess;
+let fakePushUrl: string;
+let accessTeamDomain: string;
+let signAccessJwt: (email: string, aud?: string) => Promise<string>;
+const received: ReceivedPush[] = [];
+const goneEndpoints = new Set<string>();
+const devicePrivateKeys = new Map<string, { ecdh: crypto.ECDH; auth: Buffer }>();
+const stopFns: Array<() => Promise<void> | void> = [];
+
+async function listen(handler: http.RequestListener, tls?: { key: Buffer; cert: Buffer }) {
+  const s = (tls ? https.createServer(tls, handler) : http.createServer(handler)).listen(0, "127.0.0.1");
+  await once(s, "listening");
+  stopFns.push(() => new Promise<void>((r) => s.close(() => r())));
+  return `${tls ? "https" : "http"}://127.0.0.1:${(s.address() as any).port}`;
+}
+
+/** web-push only speaks HTTPS, so the fake push service gets a self-signed cert the server is told to trust. */
+function selfSignedCert() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notify-test-"));
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      `${dir}/key.pem`,
+      "-out",
+      `${dir}/cert.pem`,
+    ],
+    { stdio: "ignore" },
+  );
+  stopFns.push(() => fs.rmSync(dir, { recursive: true }));
+  return {
+    key: fs.readFileSync(`${dir}/key.pem`),
+    cert: fs.readFileSync(`${dir}/cert.pem`),
+    certPath: `${dir}/cert.pem`,
+  };
+}
+
+before(async () => {
+  const databaseUrl = await startTestDatabase(stopFns);
+
+  // Fake Cloudflare Access
+  const { publicKey, privateKey } = await generateKeyPair("RS256");
+  const jwk = { ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" };
+  accessTeamDomain = await listen((req, res) => {
+    if (req.url === "/cdn-cgi/access/certs") {
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ keys: [jwk] }));
+    }
+    res.writeHead(404).end();
+  });
+  signAccessJwt = (email, aud = ACCESS_AUD) =>
+    new SignJWT({ email })
+      .setProtectedHeader({ alg: "RS256", kid: "test" })
+      .setIssuer(accessTeamDomain)
+      .setAudience(aud)
+      .setIssuedAt()
+      .setExpirationTime("5m")
+      .sign(privateKey);
+
+  // Fake push service
+  const tls = selfSignedCert();
+  fakePushUrl = await listen((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      const path = req.url!;
+      if (goneEndpoints.has(path)) return res.writeHead(410).end();
+      const keys = devicePrivateKeys.get(path)!;
+      const plain = ece.decrypt(Buffer.concat(chunks), {
+        version: "aes128gcm",
+        privateKey: keys.ecdh,
+        authSecret: keys.auth.toString("base64url"),
+      });
+      received.push({ path, headers: req.headers, payload: JSON.parse(plain.toString()) });
+      res.writeHead(201).end();
+    });
+  }, tls);
+
+  const vapid = generateVAPIDKeys();
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  baseUrl = `http://127.0.0.1:${port}`;
+  server = spawn(process.execPath, ["src/server.ts"], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DATABASE_URL: databaseUrl,
+      VAPID_PUBLIC_KEY: vapid.publicKey,
+      VAPID_PRIVATE_KEY: vapid.privateKey,
+      VAPID_SUBJECT: "mailto:test@example.com",
+      CF_ACCESS_TEAM_DOMAIN: accessTeamDomain,
+      CF_ACCESS_AUD: ACCESS_AUD,
+      NODE_EXTRA_CA_CERTS: tls.certPath,
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  stopFns.push(() => {
+    server.kill();
+  });
+  // Wait for the server's own "listening" log line rather than polling.
+  await new Promise<void>((resolve, reject) => {
+    server.on("exit", (code) => reject(new Error(`server exited ${code}`)));
+    server.stdout!.on("data", (d: Buffer) => {
+      process.stdout.write(d);
+      if (d.toString().includes("notify listening")) resolve();
+    });
+  });
+});
+
+after(async () => {
+  for (const stop of stopFns.reverse()) await stop();
+});
+
+async function admin(path: string, init: RequestInit = {}) {
+  return fetch(baseUrl + path, {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      "cf-access-jwt-assertion": await signAccessJwt("nick@example.com"),
+      ...(init.headers as any),
+    },
+  });
+}
+
+async function registerFakeDevice(name: string) {
+  const ecdh = crypto.createECDH("prime256v1");
+  ecdh.generateKeys();
+  const auth = crypto.randomBytes(16);
+  const path = `/push/${crypto.randomUUID()}`;
+  devicePrivateKeys.set(path, { ecdh, auth });
+  const res = await admin("/admin/devices", {
+    method: "POST",
+    body: JSON.stringify({
+      name,
+      subscription: {
+        endpoint: fakePushUrl + path,
+        keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: auth.toString("base64url") },
+      },
+    }),
+  });
+  assert.equal(res.status, 201);
+  return { path, ...(await res.json()) };
+}
+
+async function createApiKey(name: string): Promise<{ id: string; key: string }> {
+  const res = await admin("/admin/keys", { method: "POST", body: JSON.stringify({ name }) });
+  assert.equal(res.status, 201);
+  return res.json();
+}
+
+function notify(key: string, body: unknown) {
+  return fetch(baseUrl + "/api/notify", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify(body),
+  });
+}
+
+test("serves the installable web app without auth (Access guards it at the edge)", async () => {
+  const html = await fetch(baseUrl + "/");
+  assert.equal(html.status, 200);
+  assert.match(await html.text(), /rel="manifest"/);
+  const manifest = await (await fetch(baseUrl + "/manifest.webmanifest")).json();
+  assert.equal(manifest.display, "standalone");
+  const sw = await fetch(baseUrl + "/sw.js");
+  assert.match(await sw.text(), /addEventListener\("push"/);
+  assert.equal((await fetch(baseUrl + "/icon-512.png")).headers.get("content-type"), "image/png");
+});
+
+test("admin endpoints require a valid Cloudflare Access JWT", async () => {
+  assert.equal((await fetch(baseUrl + "/admin/keys")).status, 401);
+  const wrongAud = await fetch(baseUrl + "/admin/keys", {
+    headers: { "cf-access-jwt-assertion": await signAccessJwt("x@example.com", "someone-else") },
+  });
+  assert.equal(wrongAud.status, 401);
+  assert.equal((await admin("/admin/keys")).status, 200);
+});
+
+test("an API key notifies every registered device, end to end through Web Push", async () => {
+  const phone = await registerFakeDevice("iPhone");
+  const mac = await registerFakeDevice("MacBook");
+  const { key } = await createApiKey("e2e");
+
+  const res = await notify(key, { title: "Deploy finished", body: "main is live", url: "https://example.com/x" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { sent: 2, failed: 0 });
+
+  for (const device of [phone, mac]) {
+    const push = received.find((p) => p.path === device.path);
+    assert.ok(push, `push reached ${device.name}`);
+    assert.deepEqual(push.payload, { title: "Deploy finished", body: "main is live", url: "https://example.com/x" });
+    assert.match(String(push.headers.authorization), /^vapid t=.+, k=.+/);
+  }
+
+  const keys = await (await admin("/admin/keys")).json();
+  const listed = keys.find((k: any) => k.name === "e2e");
+  assert.ok(listed.lastUsedAt, "last use is recorded");
+  assert.equal(listed.key, undefined, "the secret is never listed");
+});
+
+test("rejects missing, unknown and revoked API keys, and bad payloads", async () => {
+  assert.equal((await notify("", { title: "x" })).status, 401);
+  assert.equal((await notify("ntfy_nope", { title: "x" })).status, 401);
+
+  const { id, key } = await createApiKey("short-lived");
+  assert.equal((await notify(key, {})).status, 400);
+  assert.equal((await admin(`/admin/keys/${id}`, { method: "DELETE" })).status, 204);
+  assert.equal((await notify(key, { title: "x" })).status, 401);
+});
+
+test("the MCP server exposes a send_notification tool behind the same API keys", async () => {
+  const device = await registerFakeDevice("mcp-phone");
+  const { key } = await createApiKey("mcp");
+
+  const unauthorized = await fetch(baseUrl + "/mcp", { method: "POST" });
+  assert.equal(unauthorized.status, 401);
+
+  const client = new Client({ name: "e2e", version: "1.0.0" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), {
+      requestInit: { headers: { authorization: `Bearer ${key}` } },
+    }),
+  );
+  const { tools } = await client.listTools();
+  assert.deepEqual(
+    tools.map((t) => t.name),
+    ["send_notification"],
+  );
+
+  const result: any = await client.callTool({
+    name: "send_notification",
+    arguments: { title: "From MCP", body: "hello" },
+  });
+  assert.match(result.content[0].text, /Sent to \d+ device/);
+  await client.close();
+
+  const push = received.find((p) => p.path === device.path);
+  assert.deepEqual(push?.payload, { title: "From MCP", body: "hello" });
+});
+
+test("a device the push service reports gone is removed", async () => {
+  const device = await registerFakeDevice("old-phone");
+  goneEndpoints.add(device.path);
+  const { key } = await createApiKey("gone");
+
+  const res = await (await notify(key, { title: "anyone there?" })).json();
+  assert.ok(res.failed >= 1);
+
+  const devices = await (await admin("/admin/devices")).json();
+  assert.ok(!devices.some((d: any) => d.id === device.id), "gone device deleted");
+});
+
+test("the test-notification button pushes to all devices", async () => {
+  const device = await registerFakeDevice("test-button");
+  const res = await admin("/admin/test", { method: "POST" });
+  assert.equal(res.status, 200);
+  assert.ok(received.some((p) => p.path === device.path && p.payload.title === "Test notification"));
+});

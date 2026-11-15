@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Notify</title>
+    <!-- use-credentials: the manifest is behind Cloudflare Access, so it needs the Access cookie -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#2b59c3" />
+    <style>
+      :root {
+        --bg: #f4f5f8;
+        --card: #fff;
+        --text: #16181d;
+        --muted: #6b7280;
+        --accent: #2b59c3;
+        --danger: #c0392b;
+        --border: #e3e5ea;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f1115;
+          --card: #181b21;
+          --text: #eceef2;
+          --muted: #9aa0ab;
+          --border: #2a2e36;
+          --accent: #5b83e0;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          16px/1.45 -apple-system,
+          system-ui,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+      }
+      main {
+        max-width: 560px;
+        margin: 0 auto;
+        display: grid;
+        gap: 16px;
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+      }
+      h1 {
+        margin: 0;
+        font-size: 28px;
+      }
+      h2 {
+        margin: 0 0 8px;
+        font-size: 17px;
+      }
+      section {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 16px;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      button {
+        font: inherit;
+        font-weight: 600;
+        border: 0;
+        border-radius: 10px;
+        padding: 10px 14px;
+        background: var(--accent);
+        color: #fff;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--accent);
+        border: 1px solid var(--border);
+      }
+      button.danger {
+        background: transparent;
+        color: var(--danger);
+        padding: 6px 8px;
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      input {
+        font: inherit;
+        flex: 1;
+        min-width: 0;
+        padding: 10px;
+        border-radius: 10px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+      }
+      ul {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
+      }
+      li {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 0;
+        border-top: 1px solid var(--border);
+      }
+      li div {
+        min-width: 0;
+      }
+      code,
+      pre {
+        font:
+          13px ui-monospace,
+          Menlo,
+          monospace;
+      }
+      pre {
+        margin: 8px 0 0;
+        padding: 10px;
+        background: var(--bg);
+        border-radius: 10px;
+        overflow-x: auto;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+      .new-key {
+        border: 1px solid var(--accent);
+        border-radius: 10px;
+        padding: 10px;
+        margin-top: 10px;
+      }
+      #status {
+        margin-top: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Notify</h1>
+        <span class="muted" id="who"></span>
+      </header>
+
+      <section>
+        <h2>This device</h2>
+        <div class="row">
+          <button id="setup">Set up notifications</button>
+          <button id="test" class="secondary">Send test</button>
+        </div>
+        <p class="muted" id="status"></p>
+      </section>
+
+      <section>
+        <h2>Devices</h2>
+        <p class="muted">Every device here receives every notification.</p>
+        <ul id="devices"></ul>
+      </section>
+
+      <section>
+        <h2>API keys</h2>
+        <form class="row" id="create-key">
+          <input name="name" placeholder="Key name, e.g. claude-code" required autocomplete="off" />
+          <button>Create</button>
+        </form>
+        <div id="new-key"></div>
+        <ul id="keys"></ul>
+      </section>
+
+      <section>
+        <h2>Usage</h2>
+        <pre id="usage"></pre>
+      </section>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
