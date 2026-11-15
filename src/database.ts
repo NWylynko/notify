@@ -44,5 +44,20 @@ export async function ensureNotifySchema() {
         created_at timestamptz not null default now()
       )`;
     await sql`create index if not exists notifications_created_at on notifications (created_at desc)`;
+    await sql`
+      create table if not exists oauth_clients (
+        id uuid primary key default gen_random_uuid(),
+        name text not null,
+        redirect_uris text[] not null,
+        created_at timestamptz not null default now()
+      )`;
+    await sql`
+      create table if not exists oauth_codes (
+        code_hash text primary key,
+        client_id uuid not null references oauth_clients (id) on delete cascade,
+        redirect_uri text not null,
+        code_challenge text not null,
+        expires_at timestamptz not null
+      )`;
   });
 }

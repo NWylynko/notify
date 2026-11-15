@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { verifyApiKey } from "../apiKeys/apiKeys.ts";
 import { pushToAllDevices } from "../devices/devices.ts";
+import { mcpResourceMetadataUrl } from "../oauth/oauth.ts";
 
 const pushMessageShape = {
   title: z.string().min(1).describe("Short headline shown in bold"),
@@ -45,7 +46,11 @@ export const notifyRoutes = new Hono()
   // Stateless MCP over Streamable HTTP: a fresh server + transport per request.
   .all("/mcp", async (c) => {
     const caller = await verifyApiKey(c.req.header("authorization"));
-    if (!caller) return c.json({ error: "invalid API key" }, 401);
+    // The header tells OAuth-capable MCP clients where to start signing in.
+    if (!caller)
+      return c.json({ error: "invalid API key" }, 401, {
+        "WWW-Authenticate": `Bearer resource_metadata="${mcpResourceMetadataUrl}"`,
+      });
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
     await buildNotifyMcpServer(caller).connect(transport);
     return transport.handleRequest(c.req.raw);

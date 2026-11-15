@@ -8,6 +8,7 @@ import { requireCloudflareAccess } from "./access/requireCloudflareAccess.ts";
 import { apiKeyAdminRoutes } from "./apiKeys/apiKeys.ts";
 import { deviceAdminRoutes, pushToAllDevices } from "./devices/devices.ts";
 import { notifyRoutes } from "./notify/notifyRoutes.ts";
+import { oauthRoutes } from "./oauth/oauth.ts";
 import { notificationHistoryAdminRoutes } from "./history/notificationHistory.ts";
 
 await ensureNotifySchema();
@@ -25,6 +26,7 @@ const admin = new Hono()
 const app = new Hono()
   .get("/healthz", (c) => c.text("ok"))
   .route("/admin", admin)
+  .route("/", oauthRoutes)
   .route("/", notifyRoutes)
   .use("/*", serveStatic({ root: "./public" }));
 

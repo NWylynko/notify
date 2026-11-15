@@ -13,6 +13,7 @@ src/apiKeys/apiKeys.ts              create/verify/revoke API keys (sha256-hashed
 src/devices/devices.ts              push subscriptions + pushToAllDevices (web-push, VAPID)
 src/access/requireCloudflareAccess.ts   verifies Cf-Access-Jwt-Assertion on /admin/*
 src/notify/notifyRoutes.ts          POST /api/notify and /mcp (stateless Streamable HTTP)
+src/oauth/oauth.ts                  MCP OAuth: discovery docs, dynamic registration, Access-gated approve page, PKCE token → API key
 src/history/notificationHistory.ts  every send recorded (source = "<key> (api|mcp)" | "test button") + /admin/notifications (latest 100)
 public/                             the installable web app: index.html, app.js, sw.js, manifest
 test/notify.e2e.test.ts             the test suite — boots the real server
@@ -31,10 +32,25 @@ properties. `pnpm typecheck` is the only type check.
 | `/`, static files | Cloudflare Access at the edge |
 | `/admin/*` | Access at the edge AND `requireCloudflareAccess` verifying the JWT (team JWKS + AUD) |
 | `/api/notify`, `/mcp` | Access **Bypass** policy at the edge; our API keys in the app |
+| `/.well-known/*`, `/oauth/register`, `/oauth/token` | Access **Bypass**; public by design (OAuth discovery, registration, PKCE exchange) |
+| `/oauth/authorize` | Access at the edge AND `requireCloudflareAccess`; POST also requires `Origin` = `PUBLIC_URL` (CSRF) |
 | `/healthz` | nothing (cluster probes) |
 
-The Access app needs a Bypass policy for `/api/*` and `/mcp`, otherwise machine
-callers get Access's login redirect instead of our 401.
+The Access Bypass app must cover `api`, `mcp`, `.well-known`, `oauth/register`
+and `oauth/token`, otherwise machine callers get Access's HTML login page instead
+of our JSON (adm shows that as "Unexpected token '<'"). `oauth/authorize` must
+stay protected — it is the sign-in.
+
+## MCP OAuth
+
+`adm mcp add` (and claude.ai connectors) only speak OAuth. `/mcp`'s 401 carries
+`WWW-Authenticate: Bearer resource_metadata=…`; clients discover, register
+(DCR, public clients, PKCE S256 only), send you to `/oauth/authorize`, and
+exchange the code. The access token IS an API key named `<client> (oauth)`:
+no expiry, no refresh grant, revoke it in the app. The authorization response
+carries `iss` (RFC 9207) — adm's pi-mcp rejects a mismatch, so `PUBLIC_URL`
+must equal the origin clients use. Verified against both the MCP SDK (tests)
+and adm's pi-mcp library.
 
 ## iOS Web Push gotchas
 

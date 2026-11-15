@@ -24,6 +24,7 @@ import { generateVAPIDKeys } from "web-push";
 import ece from "http_ece";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { startTestDatabase } from "./testDatabase.ts";
 
 const ACCESS_AUD = "test-access-aud";
@@ -133,6 +134,7 @@ before(async () => {
       VAPID_SUBJECT: "mailto:test@example.com",
       CF_ACCESS_TEAM_DOMAIN: accessTeamDomain,
       CF_ACCESS_AUD: ACCESS_AUD,
+      PUBLIC_URL: baseUrl,
       NODE_EXTRA_CA_CERTS: tls.certPath,
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -323,4 +325,135 @@ test("every send is recorded in the notification history, newest first, with its
     history.some((h: any) => h.title === "From MCP" && h.source === "mcp (mcp)"),
     "MCP sends are recorded with their key name",
   );
+});
+
+/** The MCP SDK's own OAuth client, with an in-memory store and a fake loopback redirect. */
+function inMemoryOAuthProvider(clientName: string) {
+  const saved: { client?: any; tokens?: any; verifier?: string; authorizationUrl?: URL } = {};
+  const provider: OAuthClientProvider = {
+    redirectUrl: "http://127.0.0.1:1/callback",
+    clientMetadata: {
+      client_name: clientName,
+      redirect_uris: ["http://127.0.0.1:1/callback"],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    },
+    state: () => "state-123",
+    clientInformation: () => saved.client,
+    saveClientInformation: (client) => void (saved.client = client),
+    tokens: () => saved.tokens,
+    saveTokens: (tokens) => void (saved.tokens = tokens),
+    redirectToAuthorization: (url) => void (saved.authorizationUrl = url),
+    saveCodeVerifier: (verifier) => void (saved.verifier = verifier),
+    codeVerifier: () => saved.verifier!,
+  };
+  return { provider, saved };
+}
+
+/** Plays the browser: loads the approve page through Access, submits it, returns the redirect. */
+async function approveInBrowser(authorizationUrl: URL) {
+  const page = await admin(authorizationUrl.pathname + authorizationUrl.search, { method: "GET" });
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  const res = await admin(authorizationUrl.pathname + authorizationUrl.search, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: baseUrl },
+    body: "decision=approve",
+  });
+  assert.equal(res.status, 302);
+  return { html, redirect: new URL(res.headers.get("location")!) };
+}
+
+test("MCP clients can sign in with OAuth: discovery, registration, Access-gated approval, PKCE", async () => {
+  const device = await registerFakeDevice("oauth-phone");
+
+  const challenge = await fetch(baseUrl + "/mcp", { method: "POST" });
+  assert.equal(challenge.status, 401);
+  assert.match(
+    String(challenge.headers.get("www-authenticate")),
+    new RegExp(`resource_metadata="${baseUrl}/.well-known/oauth-protected-resource/mcp"`),
+  );
+
+  const { provider, saved } = inMemoryOAuthProvider("oauth-e2e-client");
+  const firstAttempt = new Client({ name: "oauth-e2e", version: "1.0.0" });
+  await assert.rejects(
+    firstAttempt.connect(new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider })),
+    UnauthorizedError,
+  );
+  assert.ok(saved.client?.client_id, "dynamically registered");
+  assert.ok(saved.authorizationUrl, "sent to the authorization page");
+
+  const unauthenticated = await fetch(saved.authorizationUrl);
+  assert.equal(unauthenticated.status, 401, "the approve page needs Cloudflare Access");
+
+  const crossSite = await admin(saved.authorizationUrl.pathname + saved.authorizationUrl.search, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: "https://evil.example" },
+    body: "decision=approve",
+  });
+  assert.equal(crossSite.status, 403, "approval must come from our own page");
+
+  const { html, redirect } = await approveInBrowser(saved.authorizationUrl);
+  assert.match(html, /oauth-e2e-client/);
+  assert.equal(redirect.origin + redirect.pathname, "http://127.0.0.1:1/callback");
+  assert.equal(redirect.searchParams.get("state"), "state-123");
+  assert.equal(redirect.searchParams.get("iss"), baseUrl);
+  const code = redirect.searchParams.get("code")!;
+
+  const transport = new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider });
+  await transport.finishAuth(code);
+  assert.ok(saved.tokens?.access_token);
+
+  const client = new Client({ name: "oauth-e2e", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider }));
+  await client.callTool({ name: "send_notification", arguments: { title: "Via OAuth" } });
+  await client.close();
+  assert.ok(received.some((p) => p.path === device.path && p.payload.title === "Via OAuth"));
+
+  const reuse = await fetch(baseUrl + "/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: saved.verifier!,
+      client_id: saved.client.client_id,
+      redirect_uri: "http://127.0.0.1:1/callback",
+    }),
+  });
+  assert.equal(reuse.status, 400, "codes are single-use");
+  assert.equal((await reuse.json()).error, "invalid_grant");
+
+  const keys = await (await admin("/admin/keys")).json();
+  assert.ok(
+    keys.some((k: any) => k.name === "oauth-e2e-client (oauth)"),
+    "each sign-in is a revocable key in the app",
+  );
+});
+
+test("OAuth token exchange rejects a wrong PKCE verifier", async () => {
+  const { provider, saved } = inMemoryOAuthProvider("pkce-check");
+  await assert.rejects(
+    new Client({ name: "x", version: "1" }).connect(
+      new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider }),
+    ),
+    UnauthorizedError,
+  );
+  const { redirect } = await approveInBrowser(saved.authorizationUrl!);
+  const res = await fetch(baseUrl + "/oauth/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: redirect.searchParams.get("code")!,
+      code_verifier: "not-the-verifier-not-the-verifier-not-the-verifier",
+      client_id: saved.client.client_id,
+      redirect_uri: "http://127.0.0.1:1/callback",
+    }),
+  });
+  assert.equal(res.status, 400);
+  assert.equal((await res.json()).error, "invalid_grant");
 });

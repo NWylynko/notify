@@ -26,6 +26,10 @@ claude mcp add --transport http notify https://notify.wylynko.dev/mcp \
   --header "Authorization: Bearer $NOTIFY_API_KEY"
 ```
 
+Clients that only speak OAuth (`adm mcp add notify https://notify.wylynko.dev/mcp`,
+claude.ai custom connectors) sign in through the browser: pass Cloudflare Access,
+approve, and the client gets its own API key (listed as `<client> (oauth)`).
+
 API keys are created and revoked in the web app.
 
 ## Develop
