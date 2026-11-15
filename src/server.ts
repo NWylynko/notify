@@ -1,4 +1,6 @@
 import "varlock/auto-load";
+import fs from "node:fs";
+import crypto from "node:crypto";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -23,11 +25,32 @@ const admin = new Hono()
     c.json(await pushToAllDevices({ title: "Test notification", body: "Notifications are working." }, "test button")),
   );
 
+/**
+ * Cloudflare's edge and browsers both cache .js by heuristic when there is no
+ * Cache-Control, which once hid a whole deploy behind a stale app.js. So every
+ * page asset is revalidated (no-cache), and the page loads app.js by content hash.
+ */
+const appScriptVersion = crypto
+  .createHash("sha256")
+  .update(fs.readFileSync("public/app.js"))
+  .digest("hex")
+  .slice(0, 12);
+const indexHtml = fs
+  .readFileSync("public/index.html", "utf8")
+  .replace('src="/app.js"', `src="/app.js?v=${appScriptVersion}"`);
+if (!indexHtml.includes(appScriptVersion)) throw new Error("index.html no longer loads /app.js; update the versioning");
+
 const app = new Hono()
   .get("/healthz", (c) => c.text("ok"))
   .route("/admin", admin)
   .route("/", oauthRoutes)
   .route("/", notifyRoutes)
+  .use("/*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-cache");
+  })
+  .get("/", (c) => c.html(indexHtml))
+  .get("/index.html", (c) => c.html(indexHtml))
   .use("/*", serveStatic({ root: "./public" }));
 
 app.onError((error, c) => {

@@ -212,6 +212,26 @@ test("serves the installable web app without auth (Access guards it at the edge)
   assert.equal((await fetch(baseUrl + "/icon-512.png")).headers.get("content-type"), "image/png");
 });
 
+test("a deploy is never hidden by a cached app.js (browser or Cloudflare edge)", async () => {
+  const page = await fetch(baseUrl + "/");
+  assert.equal(page.headers.get("cache-control"), "no-cache");
+  const scriptSrc = (await page.text()).match(/src="(\/app\.js\?v=[0-9a-f]{12})"/)?.[1];
+  assert.ok(scriptSrc, "app.js is referenced with a content-hash version");
+
+  const script = await fetch(baseUrl + scriptSrc);
+  assert.equal(script.status, 200);
+  assert.equal(script.headers.get("cache-control"), "no-cache");
+  const expected = crypto
+    .createHash("sha256")
+    .update(await script.text())
+    .digest("hex")
+    .slice(0, 12);
+  assert.equal(scriptSrc, `/app.js?v=${expected}`, "the version is the hash of what is served");
+
+  for (const path of ["/sw.js", "/manifest.webmanifest"])
+    assert.equal((await fetch(baseUrl + path)).headers.get("cache-control"), "no-cache", path);
+});
+
 test("admin endpoints require a valid Cloudflare Access JWT", async () => {
   assert.equal((await fetch(baseUrl + "/admin/keys")).status, 401);
   const wrongAud = await fetch(baseUrl + "/admin/keys", {

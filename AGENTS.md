@@ -62,6 +62,14 @@ and adm's pi-mcp library.
 - `VAPID_SUBJECT` must not be localhost — Apple rejects it with 403 BadJwtToken.
 - A 404/410 from the push service deletes the device row; any other failure is logged.
 
+## Caching
+
+Every page asset is served `Cache-Control: no-cache`, and `/` loads
+`/app.js?v=<sha256 prefix>`. Without that, Cloudflare's edge and browsers
+heuristically cached the old app.js (static extension, no Cache-Control, only
+Last-Modified) and a deploy's UI change silently didn't appear. Keep the
+`src="/app.js"` tag literal — server.ts rewrites it and refuses to boot if it can't.
+
 ## Testing
 
 `pnpm test` needs Docker (it starts a throwaway `postgres:18-alpine`). The fake
