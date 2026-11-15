@@ -65,8 +65,9 @@ Rotating the VAPID keys invalidates every device; they must re-subscribe.
 
 ## Database
 
-Neon project from `~/AGENTS.md` (`ep-young-hill-ayw8zx9x`), dedicated database
-`notify` (created 2026-11-15). Tests and dev use Docker Postgres, never Neon.
+Its own Neon project (endpoint `ep-damp-butterfly-bd1655ry`, pooler), database
+`notify`. The URL lives only in Infisical `prod`. Tests and dev use Docker
+Postgres, never Neon.
 
 ## Deploy
 
