@@ -50,6 +50,31 @@ async function renderDevices() {
   if (!devices.length) $("devices").innerHTML = `<li class="muted">No devices yet.</li>`;
 }
 
+async function renderHistory() {
+  const history = await adminApi("/notifications");
+  $("history").replaceChildren(
+    ...history.map((n) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<div><strong></strong><div class="history-body"></div><div class="muted"><span></span> <span></span></div></div>`;
+      li.querySelector("strong").textContent = n.title;
+      const body = li.querySelector(".history-body");
+      body.textContent = n.body ?? "";
+      if (n.url) {
+        const link = document.createElement("a");
+        link.href = n.url;
+        link.textContent = n.url;
+        body.append(n.body ? document.createElement("br") : "", link);
+      }
+      const [meta, delivery] = li.querySelectorAll(".muted span");
+      meta.textContent = `${when(n.createdAt)} · ${n.source} ·`;
+      delivery.textContent = `sent to ${n.sent}${n.failed ? `, ${n.failed} failed` : ""}`;
+      if (n.failed || !n.sent) delivery.className = "history-failed";
+      return li;
+    }),
+  );
+  if (!history.length) $("history").innerHTML = `<li class="muted">Nothing sent yet.</li>`;
+}
+
 async function renderKeys() {
   const keys = await adminApi("/keys");
   $("keys").replaceChildren(
@@ -128,6 +153,7 @@ $("test").onclick = async () => {
     const { sent, failed } = await adminApi("/test", { method: "POST" });
     status(`Test sent to ${sent} device(s)${failed ? `, ${failed} failed` : ""}.`);
     renderDevices();
+    renderHistory();
   } catch (error) {
     status(error.message);
   }
@@ -146,7 +172,7 @@ try {
   if ("serviceWorker" in navigator) registration = await navigator.serviceWorker.register("/sw.js");
   config = await adminApi("/config");
   $("who").textContent = config.email;
-  await Promise.all([refreshDeviceStatus(), renderDevices(), renderKeys()]);
+  await Promise.all([refreshDeviceStatus(), renderDevices(), renderKeys(), renderHistory()]);
 } catch (error) {
   console.error(error);
   status(error.message);

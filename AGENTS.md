@@ -13,6 +13,7 @@ src/apiKeys/apiKeys.ts              create/verify/revoke API keys (sha256-hashed
 src/devices/devices.ts              push subscriptions + pushToAllDevices (web-push, VAPID)
 src/access/requireCloudflareAccess.ts   verifies Cf-Access-Jwt-Assertion on /admin/*
 src/notify/notifyRoutes.ts          POST /api/notify and /mcp (stateless Streamable HTTP)
+src/history/notificationHistory.ts  every send recorded (source = "<key> (api|mcp)" | "test button") + /admin/notifications (latest 100)
 public/                             the installable web app: index.html, app.js, sw.js, manifest
 test/notify.e2e.test.ts             the test suite — boots the real server
 scripts/devServer.ts                local dev with a fake Access team domain

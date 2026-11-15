@@ -8,6 +8,7 @@ import { requireCloudflareAccess } from "./access/requireCloudflareAccess.ts";
 import { apiKeyAdminRoutes } from "./apiKeys/apiKeys.ts";
 import { deviceAdminRoutes, pushToAllDevices } from "./devices/devices.ts";
 import { notifyRoutes } from "./notify/notifyRoutes.ts";
+import { notificationHistoryAdminRoutes } from "./history/notificationHistory.ts";
 
 await ensureNotifySchema();
 
@@ -16,8 +17,9 @@ const admin = new Hono()
   .get("/config", (c) => c.json({ vapidPublicKey: ENV.VAPID_PUBLIC_KEY, email: c.get("accessEmail") }))
   .route("/keys", apiKeyAdminRoutes)
   .route("/devices", deviceAdminRoutes)
+  .route("/notifications", notificationHistoryAdminRoutes)
   .post("/test", async (c) =>
-    c.json(await pushToAllDevices({ title: "Test notification", body: "Notifications are working." })),
+    c.json(await pushToAllDevices({ title: "Test notification", body: "Notifications are working." }, "test button")),
   );
 
 const app = new Hono()

@@ -32,5 +32,17 @@ export async function ensureNotifySchema() {
       created_at timestamptz not null default now(),
       last_push_at timestamptz
     )`;
+    await sql`
+      create table if not exists notifications (
+        id uuid primary key default gen_random_uuid(),
+        title text not null,
+        body text,
+        url text,
+        source text not null,
+        sent integer not null,
+        failed integer not null,
+        created_at timestamptz not null default now()
+      )`;
+    await sql`create index if not exists notifications_created_at on notifications (created_at desc)`;
   });
 }

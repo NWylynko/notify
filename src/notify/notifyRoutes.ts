@@ -21,7 +21,7 @@ function buildNotifyMcpServer(caller: string) {
       inputSchema: pushMessageShape,
     },
     async (message) => {
-      const { sent, failed } = await pushToAllDevices(message);
+      const { sent, failed } = await pushToAllDevices(message, `${caller} (mcp)`);
       console.log("mcp send_notification", JSON.stringify({ caller, sent, failed }));
       return {
         isError: sent === 0,
@@ -38,7 +38,7 @@ export const notifyRoutes = new Hono()
     if (!caller) return c.json({ error: "invalid API key" }, 401);
     const parsed = pushMessageSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: z.prettifyError(parsed.error) }, 400);
-    const result = await pushToAllDevices(parsed.data);
+    const result = await pushToAllDevices(parsed.data, `${caller} (api)`);
     console.log("api notify", JSON.stringify({ caller, ...result }));
     return c.json(result);
   })

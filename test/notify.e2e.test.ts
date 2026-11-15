@@ -299,3 +299,28 @@ test("the test-notification button pushes to all devices", async () => {
   assert.equal(res.status, 200);
   assert.ok(received.some((p) => p.path === device.path && p.payload.title === "Test notification"));
 });
+
+test("every send is recorded in the notification history, newest first, with its source", async () => {
+  await registerFakeDevice("history-phone");
+  const { key } = await createApiKey("history-key");
+  await notify(key, { title: "History via API", body: "first", url: "https://example.com/h" });
+  await admin("/admin/test", { method: "POST" });
+
+  assert.equal((await fetch(baseUrl + "/admin/notifications")).status, 401, "history is admin-only");
+  const history = await (await admin("/admin/notifications")).json();
+
+  const [newest, previous] = history;
+  assert.equal(newest.title, "Test notification");
+  assert.equal(newest.source, "test button");
+  assert.match(newest.createdAt, /^\d{4}-/);
+  assert.deepEqual(
+    { title: previous.title, body: previous.body, url: previous.url, source: previous.source },
+    { title: "History via API", body: "first", url: "https://example.com/h", source: "history-key (api)" },
+  );
+  assert.ok(previous.sent >= 1);
+  assert.equal(typeof previous.failed, "number");
+  assert.ok(
+    history.some((h: any) => h.title === "From MCP" && h.source === "mcp (mcp)"),
+    "MCP sends are recorded with their key name",
+  );
+});

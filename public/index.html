@@ -6,6 +6,7 @@
     <title>Notify</title>
     <!-- use-credentials: the manifest is behind Cloudflare Access, so it needs the Access cookie -->
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="icon" href="/icon-192.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#2b59c3" />
@@ -84,6 +85,15 @@
         background: transparent;
         color: var(--accent);
         border: 1px solid var(--border);
+      }
+      .history-failed {
+        color: var(--danger);
+      }
+      .history-body {
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: var(--accent);
       }
       button.danger {
         background: transparent;
@@ -166,6 +176,11 @@
           <button id="test" class="secondary">Send test</button>
         </div>
         <p class="muted" id="status"></p>
+      </section>
+
+      <section>
+        <h2>History</h2>
+        <ul id="history"></ul>
       </section>
 
       <section>

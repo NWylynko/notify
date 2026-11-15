@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { sendNotification, setVapidDetails, WebPushError } from "web-push";
 import { ENV } from "varlock/env";
 import { sql } from "../database.ts";
+import { recordNotification } from "../history/notificationHistory.ts";
 
 setVapidDetails(ENV.VAPID_SUBJECT, ENV.VAPID_PUBLIC_KEY, ENV.VAPID_PRIVATE_KEY);
 
@@ -12,7 +13,7 @@ export type PushMessage = { title: string; body?: string; url?: string };
  * subscription is dead (app removed, permission revoked), so the device row is
  * deleted. Every other failure is logged loudly and counted, never swallowed.
  */
-export async function pushToAllDevices(message: PushMessage) {
+export async function pushToAllDevices(message: PushMessage, source: string) {
   const devices = await sql`select id, name, endpoint, p256dh, auth from devices`;
   const payload = JSON.stringify(message);
   const results = await Promise.all(
@@ -37,7 +38,9 @@ export async function pushToAllDevices(message: PushMessage) {
   );
   const sent = results.filter(Boolean).length;
   if (devices.length === 0) console.warn("pushToAllDevices: no devices registered");
-  return { sent, failed: results.length - sent };
+  const result = { sent, failed: results.length - sent };
+  await recordNotification(message, source, result);
+  return result;
 }
 
 export const deviceAdminRoutes = new Hono()
