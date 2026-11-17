@@ -30,7 +30,9 @@ Clients that only speak OAuth (`adm mcp add notify https://notify.wylynko.dev/mc
 claude.ai custom connectors) sign in through the browser: pass Cloudflare Access,
 approve, and the client gets its own API key (listed as `<client> (oauth)`).
 
-API keys are created and revoked in the web app.
+API keys are created and revoked in the web app. Everyone who signs in through
+Cloudflare Access has their own devices, keys and history, and a key only
+notifies its owner's devices. To add someone, add their email to the Access policy.
 
 ## Develop
 

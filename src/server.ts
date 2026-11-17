@@ -6,23 +6,29 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { ENV } from "varlock/env";
 import { ensureNotifySchema } from "./database.ts";
-import { requireCloudflareAccess } from "./access/requireCloudflareAccess.ts";
+import { requireCloudflareAccess, type AccessEnv } from "./access/requireCloudflareAccess.ts";
 import { apiKeyAdminRoutes } from "./apiKeys/apiKeys.ts";
-import { deviceAdminRoutes, pushToAllDevices } from "./devices/devices.ts";
+import { deviceAdminRoutes, pushToOwnerDevices } from "./devices/devices.ts";
 import { notifyRoutes } from "./notify/notifyRoutes.ts";
 import { oauthRoutes } from "./oauth/oauth.ts";
 import { notificationHistoryAdminRoutes } from "./history/notificationHistory.ts";
 
 await ensureNotifySchema();
 
-const admin = new Hono()
+const admin = new Hono<AccessEnv>()
   .use(requireCloudflareAccess)
   .get("/config", (c) => c.json({ vapidPublicKey: ENV.VAPID_PUBLIC_KEY, email: c.get("accessEmail") }))
   .route("/keys", apiKeyAdminRoutes)
   .route("/devices", deviceAdminRoutes)
   .route("/notifications", notificationHistoryAdminRoutes)
   .post("/test", async (c) =>
-    c.json(await pushToAllDevices({ title: "Test notification", body: "Notifications are working." }, "test button")),
+    c.json(
+      await pushToOwnerDevices(
+        c.get("accessEmail"),
+        { title: "Test notification", body: "Notifications are working." },
+        "test button",
+      ),
+    ),
   );
 
 /**

@@ -2,7 +2,8 @@
 
 Keep this file up to date.
 
-Self-hosted Web Push for Nick's devices. Replaced Push by Techulus (2026-11-15).
+Self-hosted Web Push for Nick's devices (and anyone else he lets through
+Cloudflare Access). Replaced Push by Techulus (2026-11-15).
 
 ## Shape
 
@@ -40,6 +41,21 @@ The Access Bypass app must cover `api`, `mcp`, `.well-known`, `oauth/register`
 and `oauth/token`, otherwise machine callers get Access's HTML login page instead
 of our JSON (adm shows that as "Unexpected token '<'"). `oauth/authorize` must
 stay protected — it is the sign-in.
+
+## Users
+
+Multi-user since 2026-11-16. A user is a Cloudflare Access email (lowercased);
+there is no user table or signup. Whoever the Access policy lets in gets their
+own devices, API keys and history. `devices`, `api_keys`, `notifications` and
+`oauth_codes` each carry an `owner` column and every admin query filters on it.
+
+There is one `/api/notify` and one `/mcp` for everyone: the API key decides the
+owner, and a send only reaches that owner's devices. OAuth-issued keys belong
+to whoever approved the sign-in. A browser's push subscription is unique, so
+registering it as a different user moves the device to them.
+
+Rows from before multi-user were backfilled to `nick@wylynko.com`
+(`LEGACY_OWNER` in `database.ts`); the backfill is idempotent and runs at boot.
 
 ## MCP OAuth
 

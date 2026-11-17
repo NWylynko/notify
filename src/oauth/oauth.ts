@@ -4,8 +4,8 @@
  *
  * The approve page sits behind Cloudflare Access, so "signing in" means passing
  * Access and tapping Approve. The access token issued is an ordinary API key
- * named "<client> (oauth)", so it shows up — and is revoked — in the app like
- * any other key. Tokens do not expire, so there is no refresh grant.
+ * named "<client> (oauth)", owned by whoever approved it, so it shows up — and
+ * is revoked — in their app like any other key, and notifies only their devices. Tokens do not expire, so there is no refresh grant.
  *
  * Edge routing: /.well-known/*, /oauth/register and /oauth/token must be in the
  * Access Bypass app; /oauth/authorize must NOT be.
@@ -15,7 +15,7 @@ import { Hono } from "hono";
 import { ENV } from "varlock/env";
 import { sql } from "../database.ts";
 import { createApiKey } from "../apiKeys/apiKeys.ts";
-import { requireCloudflareAccess } from "../access/requireCloudflareAccess.ts";
+import { requireCloudflareAccess, type AccessEnv } from "../access/requireCloudflareAccess.ts";
 
 const issuer = ENV.PUBLIC_URL.replace(/\/$/, "");
 export const mcpResourceMetadataUrl = `${issuer}/.well-known/oauth-protected-resource/mcp`;
@@ -85,7 +85,7 @@ function oauthError(error: string, description: string) {
   return { error, error_description: description };
 }
 
-const authorize = new Hono<{ Variables: { accessEmail: string } }>()
+const authorize = new Hono<AccessEnv>()
   .use(requireCloudflareAccess)
   .get("/", async (c) => {
     const request = await readAuthorizeRequest(c.req.query());
@@ -109,8 +109,8 @@ const authorize = new Hono<{ Variables: { accessEmail: string } }>()
     }
     const code = crypto.randomBytes(32).toString("base64url");
     await sql`
-      insert into oauth_codes (code_hash, client_id, redirect_uri, code_challenge, expires_at)
-      values (${sha256(code).toString("hex")}, ${request.client.id}, ${request.redirectUri},
+      insert into oauth_codes (code_hash, client_id, owner, redirect_uri, code_challenge, expires_at)
+      values (${sha256(code).toString("hex")}, ${request.client.id}, ${c.get("accessEmail")}, ${request.redirectUri},
               ${request.codeChallenge}, now() + interval '5 minutes')`;
     console.log("oauth approved", JSON.stringify({ client: request.client.name, by: c.get("accessEmail") }));
     redirect.searchParams.set("code", code);
@@ -171,7 +171,7 @@ export const oauthRoutes = new Hono()
     const [grant] = await sql`
       delete from oauth_codes
       where code_hash = ${sha256(body.code).toString("hex")} and expires_at > now()
-      returning client_id, redirect_uri, code_challenge`;
+      returning client_id, owner, redirect_uri, code_challenge`;
     const verifierMatches = grant && sha256(body.code_verifier).toString("base64url") === grant.code_challenge;
     if (!grant || !verifierMatches || grant.client_id !== body.client_id || grant.redirect_uri !== body.redirect_uri) {
       console.warn("oauth token refused", JSON.stringify({ found: Boolean(grant), verifierMatches }));
@@ -179,6 +179,6 @@ export const oauthRoutes = new Hono()
     }
 
     const [client] = await sql`select name from oauth_clients where id = ${grant.client_id}`;
-    const { key } = await createApiKey(`${client.name} (oauth)`);
+    const { key } = await createApiKey(grant.owner, `${client.name} (oauth)`);
     return c.json({ access_token: key, token_type: "Bearer" });
   });

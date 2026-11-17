@@ -6,6 +6,9 @@ import { spawn, execFileSync } from "node:child_process";
  * once for the real one, so wait for the second.
  */
 export async function startTestDatabase(stopFns: Array<() => void>) {
+  // When the Docker daemon lives on another host (e.g. a sidecar pod), publish on
+  // all interfaces and connect via that host instead of loopback.
+  const dockerHost = process.env.TESTCONTAINERS_HOST_OVERRIDE;
   const name = `notify-test-${process.pid}`;
   execFileSync("docker", [
     "run",
@@ -18,7 +21,7 @@ export async function startTestDatabase(stopFns: Array<() => void>) {
     "-e",
     "POSTGRES_DB=notify",
     "-p",
-    "127.0.0.1::5432",
+    dockerHost ? "5432" : "127.0.0.1::5432",
     "postgres:18-alpine",
   ]);
   stopFns.push(() => {
@@ -40,6 +43,6 @@ export async function startTestDatabase(stopFns: Array<() => void>) {
     logs.on("exit", () => seen < 2 && reject(new Error("postgres container exited before ready")));
   });
 
-  const port = execFileSync("docker", ["port", name, "5432"]).toString().trim().split(":").pop();
-  return `postgres://postgres:test@127.0.0.1:${port}/notify`;
+  const port = execFileSync("docker", ["port", name, "5432"]).toString().trim().split("\n")[0].split(":").pop();
+  return `postgres://postgres:test@${dockerHost ?? "127.0.0.1"}:${port}/notify`;
 }

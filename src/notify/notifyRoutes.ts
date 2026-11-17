@@ -2,8 +2,8 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { verifyApiKey } from "../apiKeys/apiKeys.ts";
-import { pushToAllDevices } from "../devices/devices.ts";
+import { verifyApiKey, type ApiKeyCaller } from "../apiKeys/apiKeys.ts";
+import { pushToOwnerDevices } from "../devices/devices.ts";
 import { mcpResourceMetadataUrl } from "../oauth/oauth.ts";
 
 const pushMessageShape = {
@@ -13,17 +13,17 @@ const pushMessageShape = {
 };
 const pushMessageSchema = z.object(pushMessageShape);
 
-function buildNotifyMcpServer(caller: string) {
+function buildNotifyMcpServer(caller: ApiKeyCaller) {
   const server = new McpServer({ name: "notify", version: "1.0.0" });
   server.registerTool(
     "send_notification",
     {
-      description: "Send a push notification to Nick's phone (and every other registered device).",
+      description: "Send a push notification to the API key owner's phone (and every other device they registered).",
       inputSchema: pushMessageShape,
     },
     async (message) => {
-      const { sent, failed } = await pushToAllDevices(message, `${caller} (mcp)`);
-      console.log("mcp send_notification", JSON.stringify({ caller, sent, failed }));
+      const { sent, failed } = await pushToOwnerDevices(caller.owner, message, `${caller.name} (mcp)`);
+      console.log("mcp send_notification", JSON.stringify({ ...caller, sent, failed }));
       return {
         isError: sent === 0,
         content: [{ type: "text", text: `Sent to ${sent} device(s)${failed ? `, ${failed} failed` : ""}.` }],
@@ -39,7 +39,8 @@ export const notifyRoutes = new Hono()
     if (!caller) return c.json({ error: "invalid API key" }, 401);
     const parsed = pushMessageSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: z.prettifyError(parsed.error) }, 400);
-    const result = await pushToAllDevices(parsed.data, `${caller} (api)`);
+    // The key decides whose devices are notified: same URL for everyone.
+    const result = await pushToOwnerDevices(caller.owner, parsed.data, `${caller.name} (api)`);
     console.log("api notify", JSON.stringify({ caller, ...result }));
     return c.json(result);
   })

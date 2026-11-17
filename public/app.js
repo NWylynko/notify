@@ -159,7 +159,9 @@ $("test").onclick = async () => {
   }
 };
 
-$("usage").textContent = `curl -X POST ${location.origin}/api/notify \\
+$("usage").textContent = `Your keys only reach your devices.
+
+curl -X POST ${location.origin}/api/notify \\
   -H "Authorization: Bearer <key>" \\
   -H "Content-Type: application/json" \\
   -d '{"title":"Hello","body":"From curl","url":"https://example.com"}'

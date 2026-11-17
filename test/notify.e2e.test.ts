@@ -156,39 +156,47 @@ after(async () => {
   for (const stop of stopFns.reverse()) await stop();
 });
 
-async function admin(path: string, init: RequestInit = {}) {
+const NICK = "nick@example.com";
+const PARTNER = "partner@example.com";
+
+/** An admin request as the given Access user (Nick unless stated). */
+async function admin(path: string, init: RequestInit = {}, as = NICK) {
   return fetch(baseUrl + path, {
     ...init,
     headers: {
       "content-type": "application/json",
-      "cf-access-jwt-assertion": await signAccessJwt("nick@example.com"),
+      "cf-access-jwt-assertion": await signAccessJwt(as),
       ...(init.headers as any),
     },
   });
 }
 
-async function registerFakeDevice(name: string) {
+async function registerFakeDevice(name: string, as = NICK) {
   const ecdh = crypto.createECDH("prime256v1");
   ecdh.generateKeys();
   const auth = crypto.randomBytes(16);
   const path = `/push/${crypto.randomUUID()}`;
   devicePrivateKeys.set(path, { ecdh, auth });
-  const res = await admin("/admin/devices", {
-    method: "POST",
-    body: JSON.stringify({
-      name,
-      subscription: {
-        endpoint: fakePushUrl + path,
-        keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: auth.toString("base64url") },
-      },
-    }),
-  });
+  const res = await admin(
+    "/admin/devices",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        subscription: {
+          endpoint: fakePushUrl + path,
+          keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: auth.toString("base64url") },
+        },
+      }),
+    },
+    as,
+  );
   assert.equal(res.status, 201);
   return { path, ...(await res.json()) };
 }
 
-async function createApiKey(name: string): Promise<{ id: string; key: string }> {
-  const res = await admin("/admin/keys", { method: "POST", body: JSON.stringify({ name }) });
+async function createApiKey(name: string, as = NICK): Promise<{ id: string; key: string }> {
+  const res = await admin("/admin/keys", { method: "POST", body: JSON.stringify({ name }) }, as);
   assert.equal(res.status, 201);
   return res.json();
 }
@@ -372,16 +380,20 @@ function inMemoryOAuthProvider(clientName: string) {
 }
 
 /** Plays the browser: loads the approve page through Access, submits it, returns the redirect. */
-async function approveInBrowser(authorizationUrl: URL) {
-  const page = await admin(authorizationUrl.pathname + authorizationUrl.search, { method: "GET" });
+async function approveInBrowser(authorizationUrl: URL, as = NICK) {
+  const page = await admin(authorizationUrl.pathname + authorizationUrl.search, { method: "GET" }, as);
   assert.equal(page.status, 200);
   const html = await page.text();
-  const res = await admin(authorizationUrl.pathname + authorizationUrl.search, {
-    method: "POST",
-    redirect: "manual",
-    headers: { "content-type": "application/x-www-form-urlencoded", origin: baseUrl },
-    body: "decision=approve",
-  });
+  const res = await admin(
+    authorizationUrl.pathname + authorizationUrl.search,
+    {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: baseUrl },
+      body: "decision=approve",
+    },
+    as,
+  );
   assert.equal(res.status, 302);
   return { html, redirect: new URL(res.headers.get("location")!) };
 }
@@ -476,4 +488,79 @@ test("OAuth token exchange rejects a wrong PKCE verifier", async () => {
   });
   assert.equal(res.status, 400);
   assert.equal((await res.json()).error, "invalid_grant");
+});
+
+test("each Access user has their own devices, keys and history; a key only reaches its owner's devices", async () => {
+  const nickPhone = await registerFakeDevice("nick-isolation-phone");
+  const partnerPhone = await registerFakeDevice("partner-phone", PARTNER);
+  const nickKey = await createApiKey("nick-isolation-key");
+  const partnerKey = await createApiKey("partner-key", PARTNER);
+
+  const partnerSend = await (await notify(partnerKey.key, { title: "For partner" })).json();
+  assert.deepEqual(partnerSend, { sent: 1, failed: 0 }, "only the partner's one device");
+  assert.ok(received.some((p) => p.path === partnerPhone.path && p.payload.title === "For partner"));
+  assert.ok(!received.some((p) => p.path === nickPhone.path && p.payload.title === "For partner"));
+
+  await notify(nickKey.key, { title: "For Nick" });
+  assert.ok(received.some((p) => p.path === nickPhone.path && p.payload.title === "For Nick"));
+  assert.ok(!received.some((p) => p.path === partnerPhone.path && p.payload.title === "For Nick"));
+
+  const partnerDevices = await (await admin("/admin/devices", {}, PARTNER)).json();
+  assert.deepEqual(
+    partnerDevices.map((d: any) => d.id),
+    [partnerPhone.id],
+  );
+  assert.ok(!(await (await admin("/admin/devices")).json()).some((d: any) => d.id === partnerPhone.id));
+
+  const partnerKeys = await (await admin("/admin/keys", {}, PARTNER)).json();
+  assert.deepEqual(
+    partnerKeys.map((k: any) => k.name),
+    ["partner-key"],
+  );
+
+  const partnerHistory = await (await admin("/admin/notifications", {}, PARTNER)).json();
+  assert.deepEqual(
+    partnerHistory.map((h: any) => h.title),
+    ["For partner"],
+  );
+  assert.ok(!(await (await admin("/admin/notifications")).json()).some((h: any) => h.title === "For partner"));
+
+  // Neither can remove the other's things.
+  assert.equal((await admin(`/admin/devices/${nickPhone.id}`, { method: "DELETE" }, PARTNER)).status, 404);
+  assert.equal((await admin(`/admin/keys/${nickKey.id}`, { method: "DELETE" }, PARTNER)).status, 404);
+  assert.equal((await notify(nickKey.key, { title: "still works" })).status, 200);
+
+  // The test button only reaches the caller's devices.
+  const test = await (await admin("/admin/test", { method: "POST" }, PARTNER)).json();
+  assert.deepEqual(test, { sent: 1, failed: 0 });
+
+  const config = await (await admin("/admin/config", {}, "Partner@Example.com")).json();
+  assert.equal(config.email, PARTNER, "emails are normalised, so case never splits an account");
+});
+
+test("an OAuth sign-in creates a key owned by whoever approved it", async () => {
+  const partnerPhone = await registerFakeDevice("partner-oauth-phone", PARTNER);
+  const { provider, saved } = inMemoryOAuthProvider("partner-oauth-client");
+  await assert.rejects(
+    new Client({ name: "x", version: "1" }).connect(
+      new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider }),
+    ),
+    UnauthorizedError,
+  );
+  const { html, redirect } = await approveInBrowser(saved.authorizationUrl!, PARTNER);
+  assert.match(html, /partner@example\.com/);
+  await new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider }).finishAuth(
+    redirect.searchParams.get("code")!,
+  );
+
+  const client = new Client({ name: "x", version: "1" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider }));
+  const result: any = await client.callTool({ name: "send_notification", arguments: { title: "Partner via OAuth" } });
+  await client.close();
+  assert.match(result.content[0].text, /Sent to 2 device/, "the partner's two devices, none of Nick's");
+  assert.ok(received.some((p) => p.path === partnerPhone.path && p.payload.title === "Partner via OAuth"));
+
+  const partnerKeys = await (await admin("/admin/keys", {}, PARTNER)).json();
+  assert.ok(partnerKeys.some((k: any) => k.name === "partner-oauth-client (oauth)"));
+  assert.ok(!(await (await admin("/admin/keys")).json()).some((k: any) => k.name === "partner-oauth-client (oauth)"));
 });
