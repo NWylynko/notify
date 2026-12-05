@@ -6,6 +6,13 @@ other systems send to every registered device. Replaces Push by Techulus.
 
 Live at **https://notify.wylynko.dev** (behind Cloudflare Access).
 
+Public access is the shared Cloudflare Tunnel `Homelab`, not a Notify tunnel.
+Do not create a Notify-specific tunnel, connector, or token Secret. The tunnel
+route is `notify.wylynko.dev` → `http://notify.notify.svc.cluster.local:3000`
+(Service `notify`, namespace `notify`, port `3000`). Cluster manifests are
+`k8s/notify.yaml`; apply does not remove an already-deployed `cloudflared`
+Deployment — delete that separately.
+
 ## Send a notification
 
 ```sh

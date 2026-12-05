@@ -116,6 +116,11 @@ Push to `main` → GitHub Actions runs tests, publishes `ghcr.io/nwylynko/notify
 and `:sha-<commit>`. Roll it out with
 `kubectl -n notify rollout restart deployment/notify` (pull policy Always).
 
-Cluster: homelab K3s, namespace `notify`, 2 app replicas + 2 cloudflared
-replicas (remotely-managed tunnel, token in Secret `notify-tunnel`). The tunnel's
-public hostname `notify.wylynko.dev` → `http://notify.notify.svc.cluster.local:3000`.
+Cluster: homelab K3s, namespace `notify`, 2 app replicas. Public access is the
+shared remotely-managed Cloudflare Tunnel `Homelab`. Do not create a
+Notify-specific tunnel, connector, or token Secret, and do not run cloudflared
+in this namespace. Ingress on that tunnel:
+
+`notify.wylynko.dev` → `http://notify.notify.svc.cluster.local:3000`
+
+That origin is Service `notify` in namespace `notify`, port `3000` (named `http`).

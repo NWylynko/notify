@@ -1,9 +1,13 @@
 # notify on the homelab K3s cluster. Apply with `kubectl apply -f k8s/notify.yaml`.
 #
-# Two Secrets are created out of band and never committed:
+# One Secret is created out of band and never committed:
 #   notify-secrets  DATABASE_URL, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY,
 #                   CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD  (scripts/syncSecretsToCluster.sh)
-#   notify-tunnel   token  (the Cloudflare Tunnel's connector token)
+#
+# Public access is the shared remotely-managed Cloudflare Tunnel `Homelab`.
+# Do not add a Notify cloudflared Deployment, tunnel, connector, or token Secret.
+# Route: notify.wylynko.dev → http://notify.notify.svc.cluster.local:3000
+# (Service `notify`, namespace `notify`, port 3000).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -95,46 +99,3 @@ spec:
               memory: 96Mi
             limits:
               memory: 256Mi
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: cloudflared
-  namespace: notify
-spec:
-  replicas: 2
-  selector:
-    matchLabels:
-      app: cloudflared
-  template:
-    metadata:
-      labels:
-        app: cloudflared
-    spec:
-      automountServiceAccountToken: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: cloudflared
-          image: cloudflare/cloudflared:2026.10.7
-          args: [tunnel, --no-autoupdate, run]
-          env:
-            - name: TUNNEL_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: notify-tunnel
-                  key: token
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
-          resources:
-            requests:
-              cpu: 10m
-              memory: 32Mi
-            limits:
-              memory: 128Mi
