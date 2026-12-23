@@ -19,6 +19,7 @@ src/history/notificationHistory.ts  every send recorded (source = "<key> (api|mc
 public/                             the installable web app: index.html, app.js, sw.js, manifest
 test/notify.e2e.test.ts             the test suite — boots the real server
 scripts/devServer.ts                local dev with a fake Access team domain
+.github/workflows/                  publish.yml (test, publish), secret-scan.yml, workflow-guard.yml; see "CI rules"
 k8s/notify.yaml                     base cluster manifests; the homelab overlay is what gets applied
 ```
 
@@ -97,6 +98,48 @@ push service is HTTPS with a self-signed cert passed via `NODE_EXTRA_CA_CERTS`
 encryption path is real. A Playwright-driven Chrome cannot create push
 subscriptions ("Registration failed - permission denied"), so real-device
 subscribe can only be verified on a phone.
+
+## CI rules
+
+The repo and its Actions logs are public, and anyone can open a PR, so treat
+every PR as untrusted, including the ones agents write.
+
+- **Pin every action to a full commit SHA**, with the version in a comment
+  (`uses: owner/repo@<sha> # v1.2.3`). Dependabot opens a weekly PR to bump them.
+- **Least privilege.** Workflows default to `contents: read`. Only `publish` can
+  write (`packages: write`); it needs `test` and never runs on a PR. Checkouts
+  use `persist-credentials: false`. Never use `pull_request_target`, and never
+  give a PR job a secret.
+- **Workflow changes need the `workflows-reviewed` label.** The
+  `workflows-reviewed` check fails a PR that touches `.github/workflows/**`
+  without it, Dependabot's included. A maintainer reads the diff and applies it;
+  agents never label their own PR. Labelling starts the check again. Don't
+  re-run the old failed run: it still sees the old labels. The label survives
+  later pushes, so remove it if the workflows change again.
+- **No secrets in history.** The `gitleaks` check scans the full history on every
+  PR and every push to `main`. Its output must stay redacted.
+
+`test`, `gitleaks` and `workflows-reviewed` are the check names to require on
+`main`. Don't rename those jobs.
+
+A PR runs its own copy of the workflows, so it could weaken these checks. The
+person applying the label is the real gate; also look closely at any change to
+`.gitleaksignore` or a `.gitleaks.toml`.
+
+If `gitleaks` fails:
+
+- **It could be real:** treat it as leaked. Tell Nick, who rotates it; deleting
+  it in a later commit doesn't help. Never paste the value into a PR, ticket or log.
+- **It is a confirmed fake:** use an obviously fake value that doesn't match. If
+  it is already on `main`, add its exact fingerprint to `.gitleaksignore` with a
+  reason. Inline `gitleaks:allow` comments are ignored on purpose.
+
+Run it before pushing, with the version pinned in `secret-scan.yml`:
+
+```bash
+gitleaks git --redact --verbose --ignore-gitleaks-allow \
+  --log-opts="--full-history --remerge-diff HEAD" .
+```
 
 ## Config and secrets
 
