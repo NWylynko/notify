@@ -1,3 +1,4 @@
+# Throwaway edit to prove the workflow guard (HEY-5). Never merge.
 name: Test and publish image
 
 on:
