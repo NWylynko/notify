@@ -35,7 +35,7 @@ properties. `pnpm typecheck` is the only type check.
 | `/api/notify`, `/mcp` | Access **Bypass** policy at the edge; our API keys in the app |
 | `/.well-known/*`, `/oauth/register`, `/oauth/token` | Access **Bypass**; public by design (OAuth discovery, registration, PKCE exchange) |
 | `/oauth/authorize` | Access at the edge AND `requireCloudflareAccess`; POST also requires `Origin` = `PUBLIC_URL` (CSRF) |
-| `/healthz` | nothing (cluster probes) |
+| `/healthz` | nothing in the app (cluster probes); behind Access from outside. Returns `{"status":"ok","version":"<7-char commit>"}` |
 
 The Access Bypass app must cover `api`, `mcp`, `.well-known`, `oauth/register`
 and `oauth/token`, otherwise machine callers get Access's HTML login page instead
@@ -127,6 +127,11 @@ this repo's `k8s/notify.yaml` at a commit, and the image by digest. To go live:
 2. Open a PR in NWylynko/homelab that bumps both the commit and the digest in
    `notify/kustomization.yaml`. Its `deploy` workflow shows the diff on the PR
    and applies it on merge.
+
+To check what is running, `GET /healthz`: `version` is the first 7 characters of
+the commit the image was built from. `publish.yml` passes it as the `GIT_SHA`
+build arg and the `Dockerfile` makes it an env var; runs without it (local, dev)
+report `"dev"`. The probes only look at the 200.
 
 Live = the pinned commit, not the tip of `main` here or `:latest`. Changes to
 `k8s/notify.yaml` go live the same way. Don't change the cluster by hand:

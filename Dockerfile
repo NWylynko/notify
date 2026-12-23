@@ -8,6 +8,9 @@ RUN pnpm install --prod --frozen-lockfile
 COPY .env.schema ./
 COPY src ./src
 COPY public ./public
+# The commit being built, reported by /healthz. Last, so it never busts the layers above.
+ARG GIT_SHA=
+ENV GIT_SHA=$GIT_SHA
 USER node
 EXPOSE 3000
 CMD ["node", "src/server.ts"]

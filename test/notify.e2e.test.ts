@@ -28,6 +28,7 @@ import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotoc
 import { startTestDatabase } from "./testDatabase.ts";
 
 const ACCESS_AUD = "test-access-aud";
+const GIT_SHA = "0123456789abcdef0123456789abcdef01234567";
 
 type ReceivedPush = { path: string; headers: http.IncomingHttpHeaders; payload: any };
 
@@ -135,6 +136,7 @@ before(async () => {
       CF_ACCESS_TEAM_DOMAIN: accessTeamDomain,
       CF_ACCESS_AUD: ACCESS_AUD,
       PUBLIC_URL: baseUrl,
+      GIT_SHA,
       NODE_EXTRA_CA_CERTS: tls.certPath,
     },
     stdio: ["ignore", "pipe", "inherit"],
@@ -208,6 +210,13 @@ function notify(key: string, body: unknown) {
     body: JSON.stringify(body),
   });
 }
+
+test("/healthz reports the short commit the image was built from, without auth", async () => {
+  const res = await fetch(baseUrl + "/healthz");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type")!, /^application\/json/);
+  assert.deepEqual(await res.json(), { status: "ok", version: GIT_SHA.slice(0, 7) });
+});
 
 test("serves the installable web app without auth (Access guards it at the edge)", async () => {
   const html = await fetch(baseUrl + "/");
