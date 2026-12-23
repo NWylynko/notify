@@ -23,6 +23,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Node strips types at runtime, so only this step catches type errors.
+      - run: pnpm typecheck
       # Tests start their own Postgres container via the runner's Docker.
       - run: pnpm test
 

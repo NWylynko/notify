@@ -88,6 +88,9 @@ Last-Modified) and a deploy's UI change silently didn't appear. Keep the
 
 ## Testing
 
+CI's `test` job runs `pnpm typecheck` and then `pnpm test`, on PRs and on `main`.
+If either fails, no image is published.
+
 `pnpm test` needs Docker (it starts a throwaway `postgres:18-alpine`). The fake
 push service is HTTPS with a self-signed cert passed via `NODE_EXTRA_CA_CERTS`
 (web-push only speaks https), and decrypts payloads with `http_ece` — so the
