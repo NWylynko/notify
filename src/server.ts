@@ -46,8 +46,11 @@ const indexHtml = fs
   .replace('src="/app.js"', `src="/app.js?v=${appScriptVersion}"`);
 if (!indexHtml.includes(appScriptVersion)) throw new Error("index.html no longer loads /app.js; update the versioning");
 
+/** The commit the image was built from; unset outside a published image. */
+const version = ENV.GIT_SHA?.slice(0, 7) || "dev";
+
 const app = new Hono()
-  .get("/healthz", (c) => c.text("ok"))
+  .get("/healthz", (c) => c.json({ status: "ok", version }))
   .route("/admin", admin)
   .route("/", oauthRoutes)
   .route("/", notifyRoutes)

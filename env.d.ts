@@ -63,13 +63,21 @@ export type CoercedEnvSchema = {
    */
   PUBLIC_URL: string;
   
+  /**
+   * **GIT_SHA**  
+   * Commit the image was built from, set by the Dockerfile's build arg. /healthz  
+   * reports its first 7 characters, or "dev" when unset.  
+   * ![icon](data:image/svg+xml;utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2220%22%20height%3D%2220%22%20viewBox%3D%220%200%2032%2032%22%3E%3Cpath%20fill%3D%22%23808080%22%20d%3D%22M29%2022h-5a2.003%202.003%200%200%201-2-2v-6a2%202%200%200%201%202-2h5v2h-5v6h5ZM18%2012h-4V8h-2v14h6a2.003%202.003%200%200%200%202-2v-6a2%202%200%200%200-2-2m-4%208v-6h4v6Zm-6-8H3v2h5v2H4a2%202%200%200%200-2%202v2a2%202%200%200%200%202%202h6v-8a2%202%200%200%200-2-2m0%208H4v-2h4Z%22%2F%3E%3C%2Fsvg%3E)   
+   */
+  GIT_SHA?: string;
+  
 };
 
-type _CoercedEnvSchema_b0d97bde = CoercedEnvSchema;
+type _CoercedEnvSchema_58aec836 = CoercedEnvSchema;
 
 declare module 'varlock/env' {
-  export interface TypedEnvSchema extends Readonly<_CoercedEnvSchema_b0d97bde> {}
-  export interface PublicTypedEnvSchema extends Readonly<Pick<_CoercedEnvSchema_b0d97bde, 'PORT' | 'VAPID_PUBLIC_KEY' | 'VAPID_SUBJECT' | 'CF_ACCESS_TEAM_DOMAIN' | 'CF_ACCESS_AUD' | 'PUBLIC_URL'>> {}
+  export interface TypedEnvSchema extends Readonly<_CoercedEnvSchema_58aec836> {}
+  export interface PublicTypedEnvSchema extends Readonly<Pick<_CoercedEnvSchema_58aec836, 'PORT' | 'VAPID_PUBLIC_KEY' | 'VAPID_SUBJECT' | 'CF_ACCESS_TEAM_DOMAIN' | 'CF_ACCESS_AUD' | 'PUBLIC_URL' | 'GIT_SHA'>> {}
 }
 
 
@@ -79,17 +87,17 @@ export type EnvSchemaAsStrings = {
       : (NonNullable<CoercedEnvSchema[Property]> extends boolean ? ('true' | 'false') : string)
 };
 
-type _EnvSchemaAsStrings_b0d97bde = EnvSchemaAsStrings;
+type _EnvSchemaAsStrings_58aec836 = EnvSchemaAsStrings;
 declare global {
 
   // add types for global import.meta.env
-  interface ImportMetaEnv extends _EnvSchemaAsStrings_b0d97bde {}
+  interface ImportMetaEnv extends _EnvSchemaAsStrings_58aec836 {}
   interface ImportMeta {
     readonly env: ImportMetaEnv;
   }
 
   // add types for global process.env
   namespace NodeJS {
-    interface ProcessEnv extends _EnvSchemaAsStrings_b0d97bde {}
+    interface ProcessEnv extends _EnvSchemaAsStrings_58aec836 {}
   }
 }

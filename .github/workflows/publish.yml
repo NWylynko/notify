@@ -51,6 +51,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          # Reported by /healthz as the running version.
+          build-args: GIT_SHA=${{ github.sha }}
           tags: |
             ghcr.io/nwylynko/notify:latest
             ghcr.io/nwylynko/notify:sha-${{ github.sha }}
