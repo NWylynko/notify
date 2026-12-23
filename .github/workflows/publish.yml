@@ -30,7 +30,9 @@ jobs:
 
   publish:
     needs: test
-    if: github.event_name != 'pull_request'
+    # Not on PRs (their ref is refs/pull/<n>/merge), nor on a manual run from
+    # another branch, which would overwrite :latest.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

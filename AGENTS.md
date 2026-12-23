@@ -107,9 +107,10 @@ every PR as untrusted, including the ones agents write.
 - **Pin every action to a full commit SHA**, with the version in a comment
   (`uses: owner/repo@<sha> # v1.2.3`). Dependabot opens a weekly PR to bump them.
 - **Least privilege.** Workflows default to `contents: read`. Only `publish` can
-  write (`packages: write`); it needs `test` and never runs on a PR. Checkouts
-  use `persist-credentials: false`. Never use `pull_request_target`, and never
-  give a PR job a secret.
+  write (`packages: write`); it needs `test` and runs only on `main` (push or
+  manual run), never on a PR or another branch. Checkouts use
+  `persist-credentials: false`. Never use `pull_request_target`, and never give a
+  PR job a secret.
 - **Workflow changes need the `workflows-reviewed` label.** The
   `workflows-reviewed` check fails a PR that touches `.github/workflows/**`
   without it, Dependabot's included. A maintainer reads the diff and applies it;
