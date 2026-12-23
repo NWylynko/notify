@@ -1,0 +1,42 @@
+name: workflow-guard
+
+# See "CI rules" in AGENTS.md. Never `pull_request_target`.
+# Its own file, so that labelling a PR re-runs only this check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  # `workflows-reviewed` is meant to be a required check. Renaming it blocks every PR.
+  workflows-reviewed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: A PR that changes .github/workflows/** has the workflows-reviewed label
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REVIEWED: ${{ contains(github.event.pull_request.labels.*.name, 'workflows-reviewed') }}
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" -- .github/workflows)"
+          if [ -z "$changed" ]; then
+            echo "No workflow file changed."
+            exit 0
+          fi
+          echo "Workflow files changed:"
+          echo "$changed"
+          if [ "$REVIEWED" = true ]; then
+            echo "The PR has the workflows-reviewed label."
+            exit 0
+          fi
+          echo "::error::This PR changes .github/workflows/** without the workflows-reviewed label. A maintainer reviews the workflow diff, then applies the label, which starts this check again."
+          exit 1
