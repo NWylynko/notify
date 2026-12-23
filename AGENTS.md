@@ -19,7 +19,7 @@ src/history/notificationHistory.ts  every send recorded (source = "<key> (api|mc
 public/                             the installable web app: index.html, app.js, sw.js, manifest
 test/notify.e2e.test.ts             the test suite — boots the real server
 scripts/devServer.ts                local dev with a fake Access team domain
-k8s/notify.yaml                     cluster manifests
+k8s/notify.yaml                     base cluster manifests; the homelab overlay is what gets applied
 ```
 
 No build step: Node 24 strips the TypeScript types at runtime. Only erasable
@@ -112,9 +112,22 @@ Postgres, never Neon.
 
 ## Deploy
 
-Push to `main` → GitHub Actions runs tests, publishes `ghcr.io/nwylynko/notify:latest`
-and `:sha-<commit>`. Roll it out with
-`kubectl -n notify rollout restart deployment/notify` (pull policy Always).
+Merging to `main` does not deploy. GitHub Actions runs the tests, then builds
+and publishes `ghcr.io/nwylynko/notify:sha-<commit>` (and `:latest`).
+
+The cluster runs what NWylynko/homelab pins in
+[`notify/kustomization.yaml`](https://github.com/NWylynko/homelab/blob/main/notify/kustomization.yaml):
+this repo's `k8s/notify.yaml` at a commit, and the image by digest. To go live:
+
+1. Wait for the `publish` job on the merged commit, then get the image's digest:
+   `docker buildx imagetools inspect ghcr.io/nwylynko/notify:sha-<full-commit>`.
+2. Open a PR in NWylynko/homelab that bumps both the commit and the digest in
+   `notify/kustomization.yaml`. Its `deploy` workflow shows the diff on the PR
+   and applies it on merge.
+
+Live = the pinned commit, not the tip of `main` here or `:latest`. Changes to
+`k8s/notify.yaml` go live the same way. Don't change the cluster by hand:
+anything that differs from the pin is drift, which homelab's `check.sh` reports.
 
 Cluster: homelab K3s, namespace `notify`, 2 app replicas. Public access is the
 shared remotely-managed Cloudflare Tunnel `Homelab`. Do not create a

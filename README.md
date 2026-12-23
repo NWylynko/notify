@@ -9,9 +9,16 @@ Live at **https://notify.wylynko.dev** (behind Cloudflare Access).
 Public access is the shared Cloudflare Tunnel `Homelab`, not a Notify tunnel.
 Do not create a Notify-specific tunnel, connector, or token Secret. The tunnel
 route is `notify.wylynko.dev` → `http://notify.notify.svc.cluster.local:3000`
-(Service `notify`, namespace `notify`, port `3000`). Cluster manifests are
-`k8s/notify.yaml`; apply does not remove an already-deployed `cloudflared`
-Deployment — delete that separately.
+(Service `notify`, namespace `notify`, port `3000`).
+
+## Deploy
+
+Merging to `main` only builds and publishes `ghcr.io/nwylynko/notify:sha-<commit>`
+(and `:latest`). To go live, open a PR in NWylynko/homelab that bumps the commit
+and image digest in
+[`notify/kustomization.yaml`](https://github.com/NWylynko/homelab/blob/main/notify/kustomization.yaml);
+homelab's `deploy` workflow applies it on merge. Live = the pinned commit.
+`k8s/notify.yaml` is the base that overlay pins; it is not applied directly.
 
 ## Send a notification
 

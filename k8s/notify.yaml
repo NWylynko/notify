@@ -1,4 +1,7 @@
-# notify on the homelab K3s cluster. Apply with `kubectl apply -f k8s/notify.yaml`.
+# notify on the homelab K3s cluster: the base manifests. Not applied directly.
+# What gets applied is the homelab overlay, which pins this file to a commit and
+# the image to a digest; homelab's deploy workflow applies it on merge:
+# https://github.com/NWylynko/homelab/blob/main/notify/kustomization.yaml
 #
 # One Secret is created out of band and never committed:
 #   notify-secrets  DATABASE_URL, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY,
