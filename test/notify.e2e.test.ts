@@ -11,6 +11,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -624,12 +625,21 @@ test(
         params: { name: "send_notification", arguments: { title: "Running (mcp)" } },
       }),
     });
+    // Both are awaited below. If the test fails before that, the server is killed and they
+    // reject, which must not bury the real failure under unhandled rejections.
+    for (const send of [apiSend, mcpSend]) send.catch(() => {});
     while (received.filter((p) => p.path === device.path).length < 2) await sleep(10);
 
     const exited = once(stopping, "exit");
     stopping.kill("SIGTERM");
     await Promise.all([streamEnded, idleClosed]);
-    await assert.rejects(fetch(url + "/healthz"), "a stopping server takes no new connections");
+    // Not fetch: it can reuse the ended stream's connection, which a stopping server may still answer.
+    const newConnection = net.connect(Number(new URL(url).port), "127.0.0.1");
+    await assert.rejects(
+      once(newConnection, "connect"),
+      { code: "ECONNREFUSED" },
+      "a stopping server takes no new connections",
+    );
     assert.equal(stopping.exitCode, null, "it waits for the running sends");
 
     held.resolve();
