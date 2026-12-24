@@ -12,6 +12,7 @@ import { deviceAdminRoutes, pushToOwnerDevices } from "./devices/devices.ts";
 import { notifyRoutes } from "./notify/notifyRoutes.ts";
 import { oauthRoutes } from "./oauth/oauth.ts";
 import { notificationHistoryAdminRoutes } from "./history/notificationHistory.ts";
+import { exitCleanlyOnSigterm, stoppingSignal } from "./shutdown.ts";
 
 await ensureNotifySchema();
 
@@ -50,6 +51,11 @@ if (!indexHtml.includes(appScriptVersion)) throw new Error("index.html no longer
 const version = ENV.GIT_SHA?.slice(0, 7) || "dev";
 
 const app = new Hono()
+  // Tells clients not to reuse a connection that a stopping server is about to close.
+  .use(async (c, next) => {
+    await next();
+    if (stoppingSignal.aborted) c.header("Connection", "close");
+  })
   .get("/healthz", (c) => c.json({ status: "ok", version }))
   .route("/admin", admin)
   .route("/", oauthRoutes)
@@ -67,4 +73,5 @@ app.onError((error, c) => {
   return c.json({ error: "internal error" }, 500);
 });
 
-serve({ fetch: app.fetch, port: ENV.PORT }, ({ port }) => console.log(`notify listening on ${port}`));
+const server = serve({ fetch: app.fetch, port: ENV.PORT }, ({ port }) => console.log(`notify listening on ${port}`));
+exitCleanlyOnSigterm(server);

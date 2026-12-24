@@ -5,6 +5,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { verifyApiKey, type ApiKeyCaller } from "../apiKeys/apiKeys.ts";
 import { pushToOwnerDevices } from "../devices/devices.ts";
 import { mcpResourceMetadataUrl } from "../oauth/oauth.ts";
+import { stoppingSignal } from "../shutdown.ts";
 
 const pushMessageShape = {
   title: z.string().min(1).describe("Short headline shown in bold"),
@@ -54,5 +55,12 @@ export const notifyRoutes = new Hono()
       });
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
     await buildNotifyMcpServer(caller).connect(transport);
-    return transport.handleRequest(c.req.raw);
+    const response = await transport.handleRequest(c.req.raw);
+    // A GET opens an event stream that never ends by itself, which would hold up the shutdown.
+    if (c.req.method === "GET") {
+      const endStream = () => void transport.close();
+      if (stoppingSignal.aborted) endStream();
+      else stoppingSignal.addEventListener("abort", endStream, { signal: c.req.raw.signal });
+    }
+    return response;
   });

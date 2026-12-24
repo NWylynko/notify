@@ -16,6 +16,7 @@ src/access/requireCloudflareAccess.ts   verifies Cf-Access-Jwt-Assertion on /adm
 src/notify/notifyRoutes.ts          POST /api/notify and /mcp (stateless Streamable HTTP)
 src/oauth/oauth.ts                  MCP OAuth: discovery docs, dynamic registration, Access-gated approve page, PKCE token → API key
 src/history/notificationHistory.ts  every send recorded (source = "<key> (api|mcp)" | "test button") + /admin/notifications (latest 100)
+src/shutdown.ts                     SIGTERM: finish running requests, close the DB pool, exit 0
 public/                             the installable web app: index.html, app.js, sw.js, manifest
 test/notify.e2e.test.ts             the test suite — boots the real server
 scripts/devServer.ts                local dev with a fake Access team domain
@@ -150,6 +151,16 @@ is read-only). Values live in Infisical (`prod` env) and reach the cluster via
 `scripts/syncSecretsToCluster.sh` → Secret `notify-secrets`.
 
 Rotating the VAPID keys invalidates every device; they must re-subscribe.
+
+## Stopping
+
+A stopping pod first sleeps 10 s (`preStop` in `k8s/notify.yaml`) while it still
+takes sends, because Kubernetes needs a moment to route traffic away. Then it gets
+SIGTERM, and `src/shutdown.ts` refuses new connections, finishes the running
+requests, closes the database pool and exits 0. It gives up after 15 s and exits 1.
+The sleep and that deadline must fit in `terminationGracePeriodSeconds` (30 s). A
+response that never ends by itself, like the `/mcp` GET stream, must end on
+`stoppingSignal`, or every shutdown runs into the deadline.
 
 ## Database
 

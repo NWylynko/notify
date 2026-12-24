@@ -53,6 +53,9 @@ spec:
         app: notify
     spec:
       automountServiceAccountToken: false
+      # Covers the preStop sleep (10 s) plus the server's own shutdown, which
+      # gives up after 15 s (src/shutdown.ts).
+      terminationGracePeriodSeconds: 30
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
@@ -75,6 +78,13 @@ spec:
           envFrom:
             - secretRef:
                 name: notify-secrets
+          # Kubernetes keeps sending new requests to a stopping pod for a moment.
+          # After SIGTERM the server refuses them, so SIGTERM waits until the
+          # traffic has moved to the other pods.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 10
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
