@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import { SignJWT, exportJWK, generateKeyPair } from "jose";
 import { generateVAPIDKeys } from "web-push";
 // @ts-expect-error http_ece ships no types
@@ -33,12 +34,14 @@ const GIT_SHA = "0123456789abcdef0123456789abcdef01234567";
 type ReceivedPush = { path: string; headers: http.IncomingHttpHeaders; payload: any };
 
 let baseUrl: string;
-let server: ChildProcess;
+let startServer: () => Promise<{ url: string; process: ChildProcess }>;
 let fakePushUrl: string;
 let accessTeamDomain: string;
 let signAccessJwt: (email: string, aud?: string) => Promise<string>;
 const received: ReceivedPush[] = [];
 const goneEndpoints = new Set<string>();
+/** The push service answers these paths only once the promise resolves, so a send can be kept running. */
+const heldEndpoints = new Map<string, Promise<void>>();
 const devicePrivateKeys = new Map<string, { ecdh: crypto.ECDH; auth: Buffer }>();
 const stopFns: Array<() => Promise<void> | void> = [];
 
@@ -108,7 +111,7 @@ before(async () => {
   fakePushUrl = await listen((req, res) => {
     const chunks: Buffer[] = [];
     req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
+    req.on("end", async () => {
       const path = req.url!;
       if (goneEndpoints.has(path)) return res.writeHead(410).end();
       const keys = devicePrivateKeys.get(path)!;
@@ -118,40 +121,45 @@ before(async () => {
         authSecret: keys.auth.toString("base64url"),
       });
       received.push({ path, headers: req.headers, payload: JSON.parse(plain.toString()) });
+      await heldEndpoints.get(path);
       res.writeHead(201).end();
     });
   }, tls);
 
   const vapid = generateVAPIDKeys();
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  baseUrl = `http://127.0.0.1:${port}`;
-  server = spawn(process.execPath, ["src/server.ts"], {
-    env: {
-      ...process.env,
-      PORT: String(port),
-      DATABASE_URL: databaseUrl,
-      VAPID_PUBLIC_KEY: vapid.publicKey,
-      VAPID_PRIVATE_KEY: vapid.privateKey,
-      VAPID_SUBJECT: "mailto:test@example.com",
-      CF_ACCESS_TEAM_DOMAIN: accessTeamDomain,
-      CF_ACCESS_AUD: ACCESS_AUD,
-      PUBLIC_URL: baseUrl,
-      GIT_SHA,
-      NODE_EXTRA_CA_CERTS: tls.certPath,
-    },
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  stopFns.push(() => {
-    server.kill();
-  });
-  // Wait for the server's own "listening" log line rather than polling.
-  await new Promise<void>((resolve, reject) => {
-    server.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-    server.stdout!.on("data", (d: Buffer) => {
-      process.stdout.write(d);
-      if (d.toString().includes("notify listening")) resolve();
+  startServer = async () => {
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    const url = `http://127.0.0.1:${port}`;
+    const server = spawn(process.execPath, ["src/server.ts"], {
+      env: {
+        ...process.env,
+        PORT: String(port),
+        DATABASE_URL: databaseUrl,
+        VAPID_PUBLIC_KEY: vapid.publicKey,
+        VAPID_PRIVATE_KEY: vapid.privateKey,
+        VAPID_SUBJECT: "mailto:test@example.com",
+        CF_ACCESS_TEAM_DOMAIN: accessTeamDomain,
+        CF_ACCESS_AUD: ACCESS_AUD,
+        PUBLIC_URL: url,
+        GIT_SHA,
+        NODE_EXTRA_CA_CERTS: tls.certPath,
+      },
+      stdio: ["ignore", "pipe", "inherit"],
     });
-  });
+    stopFns.push(() => {
+      server.kill("SIGKILL");
+    });
+    // Wait for the server's own "listening" log line rather than polling.
+    await new Promise<void>((resolve, reject) => {
+      server.on("exit", (code) => reject(new Error(`server exited ${code}`)));
+      server.stdout!.on("data", (d: Buffer) => {
+        process.stdout.write(d);
+        if (d.toString().includes("notify listening")) resolve();
+      });
+    });
+    return { url, process: server };
+  };
+  baseUrl = (await startServer()).url;
 });
 
 after(async () => {
@@ -573,3 +581,68 @@ test("an OAuth sign-in creates a key owned by whoever approved it", async () => 
   assert.ok(partnerKeys.some((k: any) => k.name === "partner-oauth-client (oauth)"));
   assert.ok(!(await (await admin("/admin/keys")).json()).some((k: any) => k.name === "partner-oauth-client (oauth)"));
 });
+
+test(
+  "on SIGTERM, running sends get their normal answer and the process exits by itself",
+  { timeout: 30_000 },
+  async () => {
+    // Its own server, because the other tests need theirs to keep running.
+    const { url, process: stopping } = await startServer();
+    const device = await registerFakeDevice("shutdown-phone", "shutdown@example.com");
+    const { key } = await createApiKey("shutdown", "shutdown@example.com");
+    const headers = {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${key}`,
+    };
+
+    // Two connections that would never end by themselves: an MCP stream and an idle keep-alive.
+    const stream = await fetch(url + "/mcp", { headers: { ...headers, accept: "text/event-stream" } });
+    assert.equal(stream.status, 200);
+    const streamEnded = stream.text();
+    const agent = new http.Agent({ keepAlive: true });
+    const idleRequest = http.get(url + "/healthz", { agent });
+    const [idleResponse] = await once(idleRequest, "response");
+    const idleClosed = once(idleRequest.socket!, "close");
+    idleResponse.resume();
+    await once(idleResponse, "end");
+
+    const held = Promise.withResolvers<void>();
+    heldEndpoints.set(device.path, held.promise);
+    const apiSend = fetch(url + "/api/notify", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "Running (api)" }),
+    });
+    const mcpSend = fetch(url + "/mcp", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "send_notification", arguments: { title: "Running (mcp)" } },
+      }),
+    });
+    while (received.filter((p) => p.path === device.path).length < 2) await sleep(10);
+
+    const exited = once(stopping, "exit");
+    stopping.kill("SIGTERM");
+    await Promise.all([streamEnded, idleClosed]);
+    await assert.rejects(fetch(url + "/healthz"), "a stopping server takes no new connections");
+    assert.equal(stopping.exitCode, null, "it waits for the running sends");
+
+    held.resolve();
+    const releasedAt = Date.now();
+    const apiResponse = await apiSend;
+    assert.equal(apiResponse.status, 200);
+    assert.deepEqual(await apiResponse.json(), { sent: 1, failed: 0 });
+    const mcpResponse: any = await (await mcpSend).json();
+    assert.equal(mcpResponse.result.content[0].text, "Sent to 1 device(s).");
+
+    assert.deepEqual(await exited, [0, null], "exit code 0, not ended by the signal");
+    assert.ok(Date.now() - releasedAt < 3_000, "nothing holds the exit open once the sends are answered");
+    const history = await (await admin("/admin/notifications", {}, "shutdown@example.com")).json();
+    assert.deepEqual(history.map((h: any) => h.title).sort(), ["Running (api)", "Running (mcp)"]);
+  },
+);
