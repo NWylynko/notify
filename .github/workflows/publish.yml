@@ -13,6 +13,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Déjà vu's login. It can't change anything on GitHub.
     # The image agents work in. It has every tool: install none here. The same
     # line as .dev-image; test/devImage.test.ts fails if they differ.
     container:
@@ -30,12 +33,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's own commit, which its agent tested, not a merge with main.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Give node the checkout and the runner's Docker
         shell: bash
         run: chown -R node . /var/run/docker.sock
-      - run: corepack pnpm install --frozen-lockfile
-      # The type check and the tests: the same command agents run.
+      # The same command agents run. Only a pull request may leave out tests that
+      # passed on this commit before; scripts/ci.sh runs all of them on main.
       - run: corepack pnpm run ci
 
   publish:

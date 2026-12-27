@@ -1,0 +1,18 @@
+name: deleted-branches
+
+# Tells Déjà vu that a branch was deleted, also one GitHub deletes after a merge,
+# so that its test results go a day later. GitHub runs main's copy of this file.
+# It checks out nothing and runs none of this repository's code.
+on: delete
+
+permissions: {}
+
+jobs:
+  report:
+    if: github.event.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write # Déjà vu's login. It can't read or change anything on GitHub.
+    steps:
+      - uses: NWylynko/deja-vu/deleted-branch@33d0e6870346253e4b57925ad77bc9ebc20864e0 # v0.4.0

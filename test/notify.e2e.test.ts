@@ -351,13 +351,29 @@ test("the test-notification button pushes to all devices", async () => {
 test("every send is recorded in the notification history, newest first, with its source", async () => {
   await registerFakeDevice("history-phone");
   const { key } = await createApiKey("history-key");
+  const mcpSend = await fetch(baseUrl + "/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "send_notification", arguments: { title: "History via MCP" } },
+    }),
+  });
+  assert.equal(mcpSend.status, 200);
+  await mcpSend.text();
   await notify(key, { title: "History via API", body: "first", url: "https://example.com/h" });
   await admin("/admin/test", { method: "POST" });
 
   assert.equal((await fetch(baseUrl + "/admin/notifications")).status, 401, "history is admin-only");
   const history = await (await admin("/admin/notifications")).json();
 
-  const [newest, previous] = history;
+  const [newest, previous, oldest] = history;
   assert.equal(newest.title, "Test notification");
   assert.equal(newest.source, "test button");
   assert.match(newest.createdAt, /^\d{4}-/);
@@ -367,8 +383,9 @@ test("every send is recorded in the notification history, newest first, with its
   );
   assert.ok(previous.sent >= 1);
   assert.equal(typeof previous.failed, "number");
-  assert.ok(
-    history.some((h: any) => h.title === "From MCP" && h.source === "mcp (mcp)"),
+  assert.deepEqual(
+    { title: oldest.title, source: oldest.source },
+    { title: "History via MCP", source: "history-key (mcp)" },
     "MCP sends are recorded with their key name",
   );
 });
@@ -557,30 +574,34 @@ test("each Access user has their own devices, keys and history; a key only reach
 });
 
 test("an OAuth sign-in creates a key owned by whoever approved it", async () => {
-  const partnerPhone = await registerFakeDevice("partner-oauth-phone", PARTNER);
-  const { provider, saved } = inMemoryOAuthProvider("partner-oauth-client");
+  // A user of its own, so the number of devices doesn't depend on the other tests.
+  const approver = "approver@example.com";
+  const phone = await registerFakeDevice("approver-phone", approver);
+  await registerFakeDevice("approver-laptop", approver);
+  await registerFakeDevice("not-the-approvers");
+  const { provider, saved } = inMemoryOAuthProvider("approver-client");
   await assert.rejects(
     new Client({ name: "x", version: "1" }).connect(
       new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider }),
     ),
     UnauthorizedError,
   );
-  const { html, redirect } = await approveInBrowser(saved.authorizationUrl!, PARTNER);
-  assert.match(html, /partner@example\.com/);
+  const { html, redirect } = await approveInBrowser(saved.authorizationUrl!, approver);
+  assert.match(html, /approver@example\.com/);
   await new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider }).finishAuth(
     redirect.searchParams.get("code")!,
   );
 
   const client = new Client({ name: "x", version: "1" });
   await client.connect(new StreamableHTTPClientTransport(new URL(baseUrl + "/mcp"), { authProvider: provider }));
-  const result: any = await client.callTool({ name: "send_notification", arguments: { title: "Partner via OAuth" } });
+  const result: any = await client.callTool({ name: "send_notification", arguments: { title: "Approver via OAuth" } });
   await client.close();
-  assert.match(result.content[0].text, /Sent to 2 device/, "the partner's two devices, none of Nick's");
-  assert.ok(received.some((p) => p.path === partnerPhone.path && p.payload.title === "Partner via OAuth"));
+  assert.match(result.content[0].text, /Sent to 2 device/, "the approver's two devices, none of Nick's");
+  assert.ok(received.some((p) => p.path === phone.path && p.payload.title === "Approver via OAuth"));
 
-  const partnerKeys = await (await admin("/admin/keys", {}, PARTNER)).json();
-  assert.ok(partnerKeys.some((k: any) => k.name === "partner-oauth-client (oauth)"));
-  assert.ok(!(await (await admin("/admin/keys")).json()).some((k: any) => k.name === "partner-oauth-client (oauth)"));
+  const approverKeys = await (await admin("/admin/keys", {}, approver)).json();
+  assert.ok(approverKeys.some((k: any) => k.name === "approver-client (oauth)"));
+  assert.ok(!(await (await admin("/admin/keys")).json()).some((k: any) => k.name === "approver-client (oauth)"));
 });
 
 test(
