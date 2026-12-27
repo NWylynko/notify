@@ -24,8 +24,11 @@ test/ci.test.ts                     only a workspace and a PR may leave out test
 .dev-image                          the image agents and CI's tests run in; see "The dev image"
 scripts/ci.sh                       `pnpm run ci`: install, type check, tests through Déjà vu
 scripts/dejavu, dejavu.json         Déjà vu's safety net (a copy, don't edit it) and our suite
+test/release.test.ts                what a release picks and lists, on a real Git repository
+scripts/pickRelease.sh              release.yml's first job: whether to release, and the notes
+scripts/startImageOnce.sh           starts a built image once before it is released
 scripts/devServer.ts                local dev with a fake Access team domain
-.github/workflows/                  publish.yml (test, publish), secret-scan.yml, workflow-guard.yml, deleted-branches.yml; see "CI rules"
+.github/workflows/                  publish.yml (test, publish), release.yml, secret-scan.yml, workflow-guard.yml, deleted-branches.yml; see "CI rules"
 k8s/notify.yaml                     base cluster manifests; the homelab overlay is what gets applied
 ```
 
@@ -134,7 +137,7 @@ commit, so a PR's `test` job leaves out those its agent already ran.
   `DEJAVU_TOKEN` set, is recorded.** Otherwise every test still runs. Only the line
   `dejavu: saved N results` means that something was recorded. Never print the
   token, and never set `DEV_IMAGE` yourself.
-- **`main` runs every test**, without Déjà vu, whatever was recorded.
+- **`main` and releases run every test**, without Déjà vu, whatever was recorded.
 - **A PR is tested on its own commit**, not on its merge with `main`. The two first
   meet on `main`.
 - **A recorded failure fails the PR at once.** Fix the code and commit. Only if the
@@ -152,9 +155,11 @@ every PR as untrusted, including the ones agents write.
 - **Pin every action to a full commit SHA**, with the version in a comment
   (`uses: owner/repo@<sha> # v1.2.3`). Dependabot opens a weekly PR to bump them.
 - **Least privilege.** Workflows default to `contents: read`. `id-token: write` is
-  only for Déjà vu, in `test` and in `deleted-branches.yml`. Only `publish` can
-  write (`packages: write`); it needs `test` and runs only on `main` (push or
-  manual run), never on a PR or another branch. Checkouts use
+  only for Déjà vu, in `test` and in `deleted-branches.yml`. Only `publish`
+  (`packages: write`) and release.yml's `release` (also `contents: write`) can
+  write; both need `test` and run only on `main`, never on a PR or another branch.
+  release.yml's `tests` has to grant what publish.yml's jobs ask for, or GitHub
+  starts no release. Checkouts use
   `persist-credentials: false`. Never use `pull_request_target`, and never give a
   PR job a secret.
 - **Workflow changes need the `workflows-reviewed` label.** The
@@ -215,15 +220,34 @@ Postgres, never Neon.
 
 ## Deploy
 
-Merging to `main` does not deploy. GitHub Actions runs the tests, then builds
-and publishes `ghcr.io/nwylynko/notify:sha-<commit>` (and `:latest`).
+Merging to `main` does not deploy, and does not release. GitHub Actions runs the
+tests, then publishes `ghcr.io/nwylynko/notify:sha-<commit>` and nothing else.
+
+### Releases
+
+`release.yml` releases `main`'s newest commit, at most once in each window: 04:15,
+10:15, 16:15 and 22:15 UTC. It runs every test, builds the image and starts it
+once. Only then does that digest get the tags `release-<date>-<time>` and
+`:latest`, and a GitHub release that lists the commit, digest, tickets and changed
+settings, database and `k8s/` files. Nothing new, or a red test, releases nothing.
+
+- **notify-dev starts each window**, because GitHub's schedule is often hours late
+  and only the fallback. A second start in the same window releases nothing.
+  `gh workflow run release.yml --ref main -f planned-window=true`
+- **Urgent only**, for something that can't wait for the next window. It runs the
+  same tests: `gh workflow run release.yml --ref main -f reason="..."`
+- **Every run on `main` is a real release.** Never start one to try a change. On
+  another branch, the first job refuses.
+- To change the times, change release.yml and `scripts/pickRelease.sh` together.
+
+### Going live
 
 The cluster runs what NWylynko/homelab pins in
 [`notify/kustomization.yaml`](https://github.com/NWylynko/homelab/blob/main/notify/kustomization.yaml):
 this repo's `k8s/notify.yaml` at a commit, and the image by digest. To go live:
 
-1. Wait for the `publish` job on the merged commit, then get the image's digest:
-   `docker buildx imagetools inspect ghcr.io/nwylynko/notify:sha-<full-commit>`.
+1. Take the commit and digest from the
+   [newest release](https://github.com/NWylynko/notify/releases/latest).
 2. Open a PR in NWylynko/homelab that bumps both the commit and the digest in
    `notify/kustomization.yaml`. Its `deploy` workflow shows the diff on the PR
    and applies it on merge.

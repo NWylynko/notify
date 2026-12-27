@@ -1,0 +1,113 @@
+name: Release
+
+# Releases main's newest commit, at most once in each of the day's four windows,
+# or at any time when it is urgent: every test, then the image that this run built
+# and started gets its release tag and `latest`. With nothing new on main, or a red
+# test, nothing is released. It deploys nothing: homelab pins the release's commit
+# and digest. See "Releases" in AGENTS.md.
+on:
+  schedule:
+    # Clear of Clubhouse's releases (02:15, 08:15, 14:15 and 20:15) and the other
+    # projects'. GitHub is often hours late, so notify-dev starts each window by
+    # hand. scripts/pickRelease.sh has the same times.
+    - cron: "15 4,10,16,22 * * *"
+  workflow_dispatch:
+    inputs: # Exactly one of the two; scripts/pickRelease.sh refuses the rest.
+      planned-window:
+        description: Start the current release window, as the schedule does
+        type: boolean
+        default: false
+      reason:
+        description: "Urgent: why this can't wait for the next window"
+        type: string
+
+# One at a time. A run that is releasing always finishes.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.pick.outputs.name }}
+      previous: ${{ steps.pick.outputs.previous }}
+      notes: ${{ steps.pick.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # With the tags of the releases before.
+      - id: pick
+        env:
+          PLANNED_WINDOW: ${{ inputs.planned-window }}
+          REASON: ${{ inputs.reason }}
+        run: bash scripts/pickRelease.sh "$(date -u +%Y-%m-%d-%H%M)"
+
+  # Every test on this commit, then its image, as after a merge.
+  tests:
+    needs: pick
+    if: github.ref == 'refs/heads/main' && needs.pick.outputs.name != ''
+    # GitHub starts no release if a job in publish.yml asks for more than this.
+    permissions:
+      contents: read
+      packages: write # For `publish`.
+      id-token: write # `test` asks for it. A release never uses it: every test runs.
+    uses: ./.github/workflows/publish.yml
+
+  image-starts:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/startImageOnce.sh "$IMAGE" "$GITHUB_SHA"
+        env:
+          IMAGE: ghcr.io/nwylynko/notify@${{ needs.tests.outputs.digest }}
+
+  # Runs nothing from the repository. The GitHub release comes last: its tag is
+  # what the next run counts from.
+  release:
+    needs: [pick, tests, image-starts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      IMAGE: ghcr.io/nwylynko/notify
+      DIGEST: ${{ needs.tests.outputs.digest }}
+      NAME: ${{ needs.pick.outputs.name }}
+      PREVIOUS: ${{ needs.pick.outputs.previous }}
+      NOTES: ${{ needs.pick.outputs.notes }}
+    steps:
+      # An old run whose failed job is run again would move `latest` back.
+      - name: No other release came in between
+        run: |
+          newest=$(gh api "repos/$GH_REPO/git/matching-refs/tags/release-" --paginate \
+            --jq '.[].ref | ltrimstr("refs/tags/")' | sort | tail -n 1)
+          if [ "$newest" != "$PREVIOUS" ]; then
+            echo "::error::These notes follow \"$PREVIOUS\", but the newest release is \"$newest\". Start a new run."
+            exit 1
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the tested image
+        run: docker buildx imagetools create -t "$IMAGE:$NAME" -t "$IMAGE:latest" "$IMAGE@$DIGEST"
+      - name: Make the GitHub release
+        run: |
+          printf '**Image:** `%s@%s`\n%s\n' "$IMAGE" "$DIGEST" "$NOTES" > notes.md
+          gh release create "$NAME" --target "$GITHUB_SHA" --title "$NAME" --notes-file notes.md --latest
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"

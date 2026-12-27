@@ -13,9 +13,11 @@ route is `notify.wylynko.dev` → `http://notify.notify.svc.cluster.local:3000`
 
 ## Deploy
 
-Merging to `main` only builds and publishes `ghcr.io/nwylynko/notify:sha-<commit>`
-(and `:latest`). To go live, open a PR in NWylynko/homelab that bumps the commit
-and image digest in
+Merging to `main` only builds and publishes `ghcr.io/nwylynko/notify:sha-<commit>`.
+At most every six hours, `main` is tested in full and
+[released](https://github.com/NWylynko/notify/releases), which also moves `:latest`.
+To go live, open a PR in NWylynko/homelab that bumps the commit and image digest to
+the release's in
 [`notify/kustomization.yaml`](https://github.com/NWylynko/homelab/blob/main/notify/kustomization.yaml);
 homelab's `deploy` workflow applies it on merge. Live = the pinned commit.
 `k8s/notify.yaml` is the base that overlay pins; it is not applied directly.
