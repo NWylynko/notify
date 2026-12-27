@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # release.yml runs this on main, and releases the image that `publish` pushed.
+  workflow_call:
+    outputs:
+      digest:
+        value: ${{ jobs.publish.outputs.digest }}
 
 permissions:
   contents: read
@@ -46,13 +51,15 @@ jobs:
   publish:
     needs: test
     # Not on PRs (their ref is refs/pull/<n>/merge), nor on a manual run from
-    # another branch, which would overwrite :latest.
+    # another branch.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,16 +70,16 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
           push: true
           # Reported by /healthz as the running version.
           build-args: GIT_SHA=${{ github.sha }}
-          tags: |
-            ghcr.io/nwylynko/notify:latest
-            ghcr.io/nwylynko/notify:sha-${{ github.sha }}
+          # Only release.yml adds the other tags.
+          tags: ghcr.io/nwylynko/notify:sha-${{ github.sha }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

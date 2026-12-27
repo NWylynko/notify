@@ -58,7 +58,7 @@ test("Déjà vu knows the same suite as `pnpm test`, and CI's Node", () => {
   if (process.env.DEV_IMAGE === read(".dev-image").trim()) assert.equal(language, `node@${process.versions.node}`);
 });
 
-test("only the test job and the report of a deleted branch can log in to Déjà vu", () => {
+test("only the test job, a release that calls it, and the report of a deleted branch have Déjà vu's login", () => {
   const dir = path.join(root, ".github/workflows");
   const jobsWithLogin = fs.readdirSync(dir).flatMap((file) => {
     const workflow = read(`.github/workflows/${file}`);
@@ -70,5 +70,5 @@ test("only the test job and the report of a deleted branch can log in to Déjà 
       .filter((job) => /^ +id-token: write/m.test(job))
       .map((job) => `${file} ${job.trim().split(":")[0]}`);
   });
-  assert.deepEqual(jobsWithLogin.sort(), ["deleted-branches.yml report", "publish.yml test"]);
+  assert.deepEqual(jobsWithLogin.sort(), ["deleted-branches.yml report", "publish.yml test", "release.yml tests"]);
 });
