@@ -19,6 +19,8 @@ src/history/notificationHistory.ts  every send recorded (source = "<key> (api|mc
 src/shutdown.ts                     SIGTERM: finish running requests, close the DB pool, exit 0
 public/                             the installable web app: index.html, app.js, sw.js, manifest
 test/notify.e2e.test.ts             the test suite — boots the real server
+test/devImage.test.ts               CI's test jobs run in the image `.dev-image` names
+.dev-image                          the image agents and CI's tests run in; see "The dev image"
 scripts/devServer.ts                local dev with a fake Access team domain
 .github/workflows/                  publish.yml (test, publish), secret-scan.yml, workflow-guard.yml; see "CI rules"
 k8s/notify.yaml                     base cluster manifests; the homelab overlay is what gets applied
@@ -90,8 +92,9 @@ Last-Modified) and a deploy's UI change silently didn't appear. Keep the
 
 ## Testing
 
-CI's `test` job runs `pnpm typecheck` and then `pnpm test`, on PRs and on `main`.
-If either fails, no image is published.
+`corepack pnpm run ci` runs `typecheck` and then `test`. CI's `test` job runs
+exactly that, on PRs and on `main`; if it fails, no image is published. Commit,
+let it pass, then push that commit.
 
 `pnpm test` needs Docker (it starts a throwaway `postgres:18-alpine`). The fake
 push service is HTTPS with a self-signed cert passed via `NODE_EXTRA_CA_CERTS`
@@ -99,6 +102,24 @@ push service is HTTPS with a self-signed cert passed via `NODE_EXTRA_CA_CERTS`
 encryption path is real. A Playwright-driven Chrome cannot create push
 subscriptions ("Registration failed - permission denied"), so real-device
 subscribe can only be verified on a phone.
+
+### The dev image
+
+Agents and CI's `test` job work in the same image, so a commit passes or fails
+the same way for both. `.dev-image` names it on one line, with tag and digest. It
+is ADM's public `adm-dev` image, which already has Node 24, corepack (for the pnpm
+in `package.json`), openssl, the Docker CLI and `dejavu`. Build our own only when
+we need a tool it lacks.
+
+- **CI installs no tools.** Never add a setup step to a job that runs the tests.
+- **Postgres starts in Docker next to the image**, not inside it. Its port is on
+  the host `docker` (`TESTCONTAINERS_HOST_OVERRIDE`), in a workspace and in CI.
+- **To update the image**, change the line in `.dev-image` and in `publish.yml` in
+  one PR; `test/devImage.test.ts` fails if they differ. Take the `sha-<commit>` tag
+  of an [ADM release](https://github.com/NWylynko/agentic-dev-machines/releases)
+  and get its digest with `docker buildx imagetools inspect`.
+- A workspace knows its own image as `DEV_IMAGE`. If that isn't the one in
+  `.dev-image`, say so when a result differs from CI.
 
 ## CI rules
 
