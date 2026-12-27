@@ -13,20 +13,30 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # The image agents work in. It has every tool: install none here. The same
+    # line as .dev-image; test/devImage.test.ts fails if they differ.
+    container:
+      image: &dev-image ghcr.io/nwylynko/agentic-dev-machines/adm-dev:sha-9c17ce89e4d1@sha256:4914e60691b8ca35900ce25e0610536b1d9f59ad39124e5a361e90edf1cf7249
+      env:
+        DEV_IMAGE: *dev-image
+        # The tests start Postgres in the runner's Docker, next to this
+        # container. As in a workspace, its ports are on the host `docker`.
+        TESTCONTAINERS_HOST_OVERRIDE: docker
+      options: --init --add-host docker:host-gateway
+    # GitHub runs a container's steps as root. Agents work as node.
+    defaults:
+      run:
+        shell: setpriv --reuid=node --regid=node --init-groups env HOME=/home/node bash -e {0}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # Node strips types at runtime, so only this step catches type errors.
-      - run: pnpm typecheck
-      # Tests start their own Postgres container via the runner's Docker.
-      - run: pnpm test
+      - name: Give node the checkout and the runner's Docker
+        shell: bash
+        run: chown -R node . /var/run/docker.sock
+      - run: corepack pnpm install --frozen-lockfile
+      # The type check and the tests: the same command agents run.
+      - run: corepack pnpm run ci
 
   publish:
     needs: test

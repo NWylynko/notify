@@ -21,6 +21,7 @@
   "scripts": {
     "start": "node src/server.ts",
     "test": "node --test test/*.test.ts",
+    "ci": "node --run typecheck && node --run test",
     "dev": "node scripts/devServer.ts",
     "codegen": "varlock codegen",
     "typecheck": "tsc",

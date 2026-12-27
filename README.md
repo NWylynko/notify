@@ -55,6 +55,7 @@ pnpm install
 pnpm test        # end-to-end: real server, Docker Postgres, fake Access + push service
 pnpm dev         # local server on :3000 with a fake Access; prints a JWT for the admin UI
 pnpm typecheck
+pnpm run ci      # both checks, exactly as CI runs them
 ```
 
 Node 24 runs the TypeScript directly; there is no build step.
