@@ -20,9 +20,12 @@ src/shutdown.ts                     SIGTERM: finish running requests, close the 
 public/                             the installable web app: index.html, app.js, sw.js, manifest
 test/notify.e2e.test.ts             the test suite — boots the real server
 test/devImage.test.ts               CI's test jobs run in the image `.dev-image` names
+test/ci.test.ts                     only a workspace and a PR may leave out tests that passed before
 .dev-image                          the image agents and CI's tests run in; see "The dev image"
+scripts/ci.sh                       `pnpm run ci`: install, type check, tests through Déjà vu
+scripts/dejavu, dejavu.json         Déjà vu's safety net (a copy, don't edit it) and our suite
 scripts/devServer.ts                local dev with a fake Access team domain
-.github/workflows/                  publish.yml (test, publish), secret-scan.yml, workflow-guard.yml; see "CI rules"
+.github/workflows/                  publish.yml (test, publish), secret-scan.yml, workflow-guard.yml, deleted-branches.yml; see "CI rules"
 k8s/notify.yaml                     base cluster manifests; the homelab overlay is what gets applied
 ```
 
@@ -92,7 +95,7 @@ Last-Modified) and a deploy's UI change silently didn't appear. Keep the
 
 ## Testing
 
-`corepack pnpm run ci` runs `typecheck` and then `test`. CI's `test` job runs
+`corepack pnpm run ci` installs, then runs `typecheck` and the tests. CI's `test` job runs
 exactly that, on PRs and on `main`; if it fails, no image is published. Commit,
 let it pass, then push that commit.
 
@@ -121,6 +124,26 @@ we need a tool it lacks.
 - A workspace knows its own image as `DEV_IMAGE`. If that isn't the one in
   `.dev-image`, say so when a result differs from CI.
 
+### Déjà vu
+
+[Déjà vu](https://github.com/NWylynko/deja-vu) remembers which tests passed on a
+commit, so a PR's `test` job leaves out those its agent already ran.
+
+- **Commit, run `corepack pnpm run ci`, let it finish, then push that commit.**
+- **Only a run in the `.dev-image` image, without uncommitted files and with
+  `DEJAVU_TOKEN` set, is recorded.** Otherwise every test still runs. Only the line
+  `dejavu: saved N results` means that something was recorded. Never print the
+  token, and never set `DEV_IMAGE` yourself.
+- **`main` runs every test**, without Déjà vu, whatever was recorded.
+- **A PR is tested on its own commit**, not on its merge with `main`. The two first
+  meet on `main`.
+- **A recorded failure fails the PR at once.** Fix the code and commit. Only if the
+  code isn't to blame, use "Re-run jobs".
+- **Every test must pass without the others**, because those can be left out. Give
+  a test that counts devices or sends a user of its own.
+- **Change Node in `dejavu.json` together with `.dev-image`**; a test compares them.
+- `deleted-branches.yml` reports deleted branches, so that their results go too.
+
 ## CI rules
 
 The repo and its Actions logs are public, and anyone can open a PR, so treat
@@ -128,7 +151,8 @@ every PR as untrusted, including the ones agents write.
 
 - **Pin every action to a full commit SHA**, with the version in a comment
   (`uses: owner/repo@<sha> # v1.2.3`). Dependabot opens a weekly PR to bump them.
-- **Least privilege.** Workflows default to `contents: read`. Only `publish` can
+- **Least privilege.** Workflows default to `contents: read`. `id-token: write` is
+  only for Déjà vu, in `test` and in `deleted-branches.yml`. Only `publish` can
   write (`packages: write`); it needs `test` and runs only on `main` (push or
   manual run), never on a PR or another branch. Checkouts use
   `persist-credentials: false`. Never use `pull_request_target`, and never give a
